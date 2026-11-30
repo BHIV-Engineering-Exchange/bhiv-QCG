@@ -4,6 +4,8 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>QCG — Quantum Execution & Provenance Studio</title>
+    <!-- Favicon link to prevent 404 -->
+    <link rel="icon" href="data:,">
     <!-- Tailwind CSS (CDN) -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Chart.js (CDN) -->
@@ -48,7 +50,7 @@
             <span class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">Gov-OS: COMPLIANT</span>
             <span class="px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">SETU: v6.0</span>
             <span id="health-badge" class="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800">GATEWAY: ONLINE (8080)</span>
-            <a href="/studio/DEVELOPER_GUIDE.md" target="_blank" class="ml-2 px-2.5 py-0.5 rounded bg-indigo-900/60 text-indigo-200 hover:bg-indigo-800 border border-indigo-700 transition">📖 Dev Guide</a>
+            <a href="/studio/DEVELOPER_GUIDE.md" target="_blank" rel="noopener noreferrer" class="ml-2 px-2.5 py-0.5 rounded bg-indigo-900/60 text-indigo-200 hover:bg-indigo-800 border border-indigo-700 transition">📖 Dev Guide</a>
         </div>
     </header>
 
@@ -215,7 +217,7 @@
                         <span class="text-[11px] font-bold text-slate-300 flex items-center gap-1.5">
                             <span class="text-emerald-400">🛡️</span> Chain Integrity
                         </span>
-                        <span class="text-[9px] font-mono text-emerald-400 bg-emerald-950/80 border border-emerald-800 px-1.5 py-0.5 rounded">100% VALID</span>
+                        <span id="ci-header-badge" class="text-[9px] font-mono text-emerald-400 bg-emerald-950/80 border border-emerald-800 px-1.5 py-0.5 rounded">100% VALID</span>
                     </div>
                     <div class="space-y-1.5 text-[10px] font-mono">
                         <div id="ci-seq" class="flex items-center justify-between p-1 rounded bg-darkbg/50 border border-bordercol/40"></div>

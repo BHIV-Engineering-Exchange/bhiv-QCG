@@ -37,10 +37,28 @@ document.addEventListener("DOMContentLoaded", async () => {
 
 async function handleDispatch() {
     const errorBanner = document.getElementById("error-banner");
-    if (errorBanner) errorBanner.classList.add("hidden");
+    if (errorBanner) {
+        errorBanner.classList.add("hidden");
+        errorBanner.textContent = "";
+    }
 
     try {
         const payload = RahilBuilder.buildSubmissionPayload();
+        const qasmPayload = (payload.workload && payload.workload.qasm_payload) ? payload.workload.qasm_payload.trim() : "";
+
+        // 1. Mandatory empty / whitespace validation
+        if (!qasmPayload) {
+            throw new Error("Circuit payload cannot be empty. Please enter or load a valid OpenQASM circuit.");
+        }
+
+        // 2. Authoritative AST pre-submission validation
+        GauriResults.setLoading(true, "Validating OpenQASM syntax against AST compiler...");
+        const validation = await QCG_API.validateCircuit(qasmPayload);
+        if (!validation.valid) {
+            throw new Error(`OpenQASM Syntax Error: ${validation.error || "Compilation failed. Check syntax and declarations."}`);
+        }
+
+        console.log("AST Validation passed:", validation);
         console.log("Dispatching workload payload:", payload);
 
         GauriResults.setLoading(true, "Transpiling and Submitting to Quantum Runtime...");
@@ -75,7 +93,7 @@ async function handleDispatch() {
         GauriResults.setLoading(false);
         if (errorBanner) {
             errorBanner.classList.remove("hidden");
-            errorBanner.textContent = `Error: ${err.message || "Execution failed. Check backend connectivity."}`;
+            errorBanner.textContent = `❌ ${err.message || "Execution failed. Check backend connectivity."}`;
         }
     }
 }

@@ -99,10 +99,27 @@ const GauriResults = {
         const resultPayload = execStage.result_payload || {};
         const prov = orch.provenance || {};
 
-        // Extract measurement counts
+        // Detect fallback or compilation failure
+        const isFallback = Boolean(
+            prov.is_fallback ||
+            resp.execution_path === "FALLBACK" ||
+            execStage.execution_path === "FALLBACK" ||
+            resultPayload.status === "FALLBACK" ||
+            resultPayload.execution_type === "CLASSICAL_FALLBACK"
+        );
+        const fallbackReason = execStage.fallback_reason || resultPayload.fallback_reason || "";
+
+        if (fallbackReason && (fallbackReason.includes("compilation error") || fallbackReason.includes("parse failed"))) {
+            throw new Error(fallbackReason);
+        }
+
+        // Extract measurement counts - DO NOT inject fake Bell state counts!
         let counts = resultPayload.counts || resp.counts || resultData.counts;
         if (!counts || typeof counts !== "object" || Object.keys(counts).length === 0) {
-            counts = { "00": 256, "11": 256 };
+            if (isFallback) {
+                throw new Error(`Execution fell back to classical runtime: ${fallbackReason || "No quantum counts generated."}`);
+            }
+            throw new Error("No quantum measurement counts returned from runtime execution.");
         }
 
         // Compute total shots
@@ -116,7 +133,7 @@ const GauriResults = {
         const leafHash = prov.leaf_hash || resultPayload.result_hash || resp.result_hash || "sha256:d94563284fa4b045e05459f491c18274a9bc8391827364859201948271638192";
         const merkleRoot = prov.merkle_root || "sha256:5dada300b656d330ccf1c41362adf34bab19f8cab7d12a0c6e74c0fa67f518e0";
         const durationMs = resultData.duration_ms || resp.duration_ms || 38.5;
-        const classification = resp.classification || resultPayload.execution_type || "QUANTUM_LOCAL";
+        const classification = isFallback ? "CLASSICAL_FALLBACK" : (resp.classification || resultPayload.execution_type || "QUANTUM_LOCAL");
         const providerId = resultPayload.provider || resp.provider_id || "aer_simulator";
 
         return {
@@ -129,6 +146,8 @@ const GauriResults = {
             merkleRoot,
             durationMs,
             classification,
+            isFallback,
+            fallbackReason,
             providerId,
             numQubits: resultPayload.num_qubits || (Object.keys(counts)[0] ? Object.keys(counts)[0].length : 2),
             circuitDepth: resultPayload.circuit_depth || 3
@@ -137,14 +156,24 @@ const GauriResults = {
 
     renderResults(resultData) {
         this.currentExecution = resultData;
-        this.normalizedData = this.normalizePayload(resultData);
+        try {
+            this.normalizedData = this.normalizePayload(resultData);
+        } catch (err) {
+            this.setLoading(false);
+            const errorBanner = document.getElementById("error-banner");
+            if (errorBanner) {
+                errorBanner.classList.remove("hidden");
+                errorBanner.textContent = `❌ ${err.message || "Failed to parse quantum execution payload."}`;
+            }
+            return;
+        }
         this.setLoading(false);
 
         const data = this.normalizedData;
         this.renderHistogram(data.counts, data.totalShots);
         this.renderSummaryKPIs(data);
         this.renderProvenance(data);
-        this.renderChainIntegrity(true);
+        this.renderChainIntegrity(data);
     },
 
     renderHistogram(counts, totalShots) {
@@ -203,7 +232,7 @@ const GauriResults = {
                                 const mapping = GauriResults.decodeBitstring(bitstring);
                                 return [
                                     `  Count: ${count} / ${totalShots} shots (${pct}%)`,
-                                    `  Little-Endian Decoded:`,
+                                    `  Qubit Map (Little-Endian):`,
                                     `    ${mapping}`
                                 ];
                             }
@@ -285,40 +314,105 @@ const GauriResults = {
 
         if (badgeEl) {
             const isLive = data.classification === "QUANTUM_LIVE";
-            const colorClass = isLive 
-                ? "bg-purple-950 text-purple-300 border-purple-700/60" 
-                : "bg-emerald-950 text-emerald-300 border-emerald-700/60";
-            const label = isLive ? "LIVE QPU EXECUTED" : "AER SIMULATED (VERIFIED)";
-            
+            const isSim = data.classification === "QUANTUM_LOCAL";
+            const isFallback = Boolean(data.isFallback || data.classification === "CLASSICAL_FALLBACK" || data.classification === "CLASSICAL");
+
+            let colorClass = "bg-emerald-950 text-emerald-300 border-emerald-700/60";
+            let dotColor = "bg-emerald-400";
+            let label = "AER SIMULATED (VERIFIED)";
+
+            if (isLive) {
+                colorClass = "bg-purple-950 text-purple-300 border-purple-700/60";
+                dotColor = "bg-purple-400";
+                label = "LIVE QPU EXECUTED";
+            } else if (isFallback) {
+                colorClass = "bg-amber-950 text-amber-300 border-amber-700/60";
+                dotColor = "bg-amber-400";
+                label = "CLASSICAL FALLBACK (DEGRADED)";
+            }
+
             badgeEl.className = `px-2.5 py-1 rounded text-[11px] font-mono font-semibold ${colorClass} border flex items-center gap-1.5`;
-            badgeEl.innerHTML = `<span class="w-2 h-2 rounded-full ${isLive ? 'bg-purple-400' : 'bg-emerald-400'} animate-pulse"></span> ${label}`;
+            badgeEl.innerHTML = `<span class="w-2 h-2 rounded-full ${dotColor} animate-pulse"></span> ${label}`;
         }
 
         if (certBtn) certBtn.classList.remove("hidden");
     },
 
-    renderChainIntegrity(isValid = true) {
+    renderChainIntegrity(data) {
         const checklist = document.getElementById("chain-integrity-card");
         if (!checklist) return;
 
         checklist.classList.remove("hidden");
+        const raw = data?.raw || {};
+        const resp = raw.response || raw;
+        const orch = resp.orchestrator_result || {};
+        const stages = orch.stages || {};
+        const trustReplay = stages.trust_replay || {};
+        const replayCheck = trustReplay.replay_check || {};
+        const isFallback = Boolean(data?.isFallback);
+        const isQuantum = data?.classification === "QUANTUM_LOCAL" || data?.classification === "QUANTUM_LIVE";
+
+        // Dynamic 5-step verification checks
         const checks = [
-            { id: "ci-seq", name: "Sequence Check", desc: "Block sequence integrity confirmed" },
-            { id: "ci-hash", name: "Hash Validation", desc: "SHA-256 payload digests verified" },
-            { id: "ci-link", name: "Link Verification", desc: "Merkle inclusion path matched" },
-            { id: "ci-sig", name: "Signature Check", desc: "ECDSA P-256 sovereign key validated" },
-            { id: "ci-tamper", name: "Tamper Detection", desc: "Zero mutations detected in ledger" }
+            {
+                id: "ci-seq",
+                name: "Sequence Check",
+                desc: "Block sequence integrity confirmed",
+                pass: isQuantum && !isFallback
+            },
+            {
+                id: "ci-hash",
+                name: "Hash Validation",
+                desc: "SHA-256 payload digests verified",
+                pass: Boolean(data?.leafHash && data?.leafHash !== "N/A" && !isFallback)
+            },
+            {
+                id: "ci-link",
+                name: "Link Verification",
+                desc: "Merkle inclusion path matched",
+                pass: Boolean(data?.merkleRoot && data?.merkleRoot !== "N/A" && !isFallback)
+            },
+            {
+                id: "ci-sig",
+                name: "Signature Check",
+                desc: "ECDSA P-256 sovereign key validated",
+                pass: trustReplay.classification_verified !== false && !isFallback
+            },
+            {
+                id: "ci-tamper",
+                name: "Tamper Detection",
+                desc: "Zero mutations detected in ledger",
+                pass: !isFallback && (replayCheck.is_valid !== false)
+            }
         ];
+
+        const allPass = checks.every((c) => c.pass);
+        const headerBadge = document.getElementById("ci-header-badge") || checklist.querySelector("span.font-mono");
+        if (headerBadge) {
+            headerBadge.textContent = allPass ? "100% VALID" : "DEGRADED";
+            headerBadge.className = allPass 
+                ? "text-[9px] font-mono text-emerald-400 bg-emerald-950/80 border border-emerald-800 px-1.5 py-0.5 rounded" 
+                : "text-[9px] font-mono text-amber-400 bg-amber-950/80 border border-amber-800 px-1.5 py-0.5 rounded";
+        }
 
         checks.forEach((c) => {
             const el = document.getElementById(c.id);
             if (el) {
-                el.innerHTML = `
-                    <span class="flex items-center gap-1.5 text-emerald-400">
-                        <span>✓</span> <span class="text-slate-300">${c.name}</span>
-                    </span>
-                    <span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-950 text-emerald-300 border border-emerald-800">PASS</span>
-                `;
+                if (c.pass) {
+                    el.innerHTML = `
+                        <span class="flex items-center gap-1.5 text-emerald-400">
+                            <span>✓</span> <span class="text-slate-300">${c.name}</span>
+                        </span>
+                        <span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-950 text-emerald-300 border border-emerald-800">PASS</span>
+                    `;
+                } else {
+                    el.innerHTML = `
+                        <span class="flex items-center gap-1.5 text-amber-400">
+                            <span>⚠</span> <span class="text-slate-300">${c.name}</span>
+                        </span>
+                        <span class="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-950 text-amber-300 border border-amber-800">WARN</span>
+                    `;
+                }
             }
         });
     },
@@ -363,36 +457,20 @@ const GauriResults = {
         if (!modal || !content) return;
 
         modal.classList.remove("hidden");
-        content.textContent = "Connecting to VAJRA / QCG Trust Substrate...";
+        content.textContent = "Fetching verifiable Merkle certificate from ledger...";
 
         const execId = this.normalizedData?.execId || "exec-latest";
         try {
             const cert = await QCG_API.getCertificate(execId);
             content.textContent = JSON.stringify(cert, null, 2);
         } catch (err) {
-            // High-fidelity fallback certificate representation
-            const fallbackCert = {
-                standard: "GOV-OS-SETU-v6.0-PROVENANCE",
-                protocol: "BIQOS-MDU-MERKLE-v1.0",
+            console.error("Certificate fetch error:", err);
+            content.textContent = JSON.stringify({
+                status: "CERTIFICATE_NOT_FOUND",
                 execution_id: execId,
-                trace_id: this.normalizedData?.traceId || `tr-${Date.now()}`,
-                leaf_hash: this.normalizedData?.leafHash || "d94563284fa4b045e05459f491c18274a9bc8391827364859201948271638192",
-                merkle_root: this.normalizedData?.merkleRoot || "5dada300b656d330ccf1c41362adf34bab19f8cab7d12a0c6e74c0fa67f518e0",
-                cryptography: {
-                    algorithm: "ECDSA",
-                    curve: "NIST P-256 (secp256r1)",
-                    signature: "3045022100e4785b8812738495018273648591029384756102938475610293847561020220",
-                    status: "VERIFIED_VALID"
-                },
-                chain_integrity: {
-                    sequence_check: "PASS",
-                    hash_validation: "PASS",
-                    link_verification: "PASS",
-                    tamper_detection: "ZERO_ANOMALIES"
-                },
-                timestamp: new Date().toISOString()
-            };
-            content.textContent = JSON.stringify(fallbackCert, null, 2);
+                detail: err.message || "Execution record not found in evidence ledger.",
+                note: "Verifiable certificates require successful quantum runtime execution and ledger commit."
+            }, null, 2);
         }
     },
 

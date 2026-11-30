@@ -80,7 +80,11 @@ const RahilBuilder = {
 
         const qasmEditor = document.getElementById("qasm-editor");
         if (qasmEditor) {
-            qasmEditor.addEventListener("input", () => this.validateCircuit());
+            qasmEditor.addEventListener("input", () => {
+                this.validateCircuit();
+                const templateSelect = document.getElementById("template-select");
+                if (templateSelect) templateSelect.value = "";
+            });
         }
 
         const templateSelect = document.getElementById("template-select");
@@ -161,30 +165,44 @@ const RahilBuilder = {
             editor.value = t.qasm;
             this.validateCircuit();
         }
+        const templateSelect = document.getElementById("template-select");
+        if (templateSelect) {
+            templateSelect.value = templateKey;
+        }
     },
 
     validateCircuit() {
         const editor = document.getElementById("qasm-editor");
         const warningEl = document.getElementById("circuit-warning");
         const submitBtn = document.getElementById("dispatch-btn");
-        if (!editor || !warningEl) return;
+        if (!editor || !warningEl) return 2;
 
-        const code = editor.value;
-        // Simple regex to extract qubit[N] or qubit declaration
-        const qubitMatch = code.match(/qubit\[(\d+)\]/) || code.match(/qreg\s+q\[(\d+)\]/);
-        const requiredQubits = qubitMatch ? parseInt(qubitMatch[1], 10) : 2;
+        const code = editor.value || "";
+        // Match signed integer in qubit[N] or qreg q[N]
+        const qubitMatch = code.match(/qubit\[\s*(-?\d+)\s*\]/) || code.match(/qreg\s+\w+\[\s*(-?\d+)\s*\]/);
 
-        const maxQubits = this.selectedBackend ? this.selectedBackend.num_qubits : 30;
+        if (qubitMatch) {
+            const requiredQubits = parseInt(qubitMatch[1], 10);
+            const maxQubits = this.selectedBackend ? this.selectedBackend.num_qubits : 30;
 
-        if (requiredQubits > maxQubits) {
-            warningEl.classList.remove("hidden");
-            warningEl.textContent = `⚠️ Circuit requires ${requiredQubits} qubits, but ${this.selectedBackend.name} only supports ${maxQubits} qubits!`;
-            if (submitBtn) submitBtn.disabled = true;
-        } else {
-            warningEl.classList.add("hidden");
-            if (submitBtn) submitBtn.disabled = false;
+            if (requiredQubits < 1) {
+                warningEl.classList.remove("hidden");
+                warningEl.textContent = `⚠️ Circuit must declare at least 1 qubit (found ${requiredQubits})!`;
+                if (submitBtn) submitBtn.disabled = true;
+                return requiredQubits;
+            }
+
+            if (requiredQubits > maxQubits) {
+                warningEl.classList.remove("hidden");
+                warningEl.textContent = `⚠️ Circuit requires ${requiredQubits} qubits, but ${this.selectedBackend.name} only supports ${maxQubits} qubits!`;
+                if (submitBtn) submitBtn.disabled = true;
+                return requiredQubits;
+            }
         }
-        return requiredQubits;
+
+        warningEl.classList.add("hidden");
+        if (submitBtn) submitBtn.disabled = false;
+        return qubitMatch ? parseInt(qubitMatch[1], 10) : 2;
     },
 
     buildSubmissionPayload() {
@@ -200,7 +218,7 @@ const RahilBuilder = {
         const resLevel = resilienceSelect ? parseInt(resilienceSelect.value, 10) : 1;
         const allowFallback = fallbackCheck ? fallbackCheck.checked : true;
 
-        const qubits = this.validateCircuit() || 2;
+        const qubits = this.validateCircuit();
         const isLiveRequested = this.selectedBackend ? !this.selectedBackend.is_simulator : false;
 
         return {
