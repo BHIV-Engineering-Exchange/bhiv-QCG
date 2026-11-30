@@ -191,6 +191,42 @@
       "allowed_types": [
         "QUANTUM"
       ]
+    },
+    "TEST_PRODUCER_ca2bb673": {
+      "identity": {
+        "node_id": "TEST_PRODUCER_ca2bb673",
+        "public_key": "3059301306072a8648ce3d020106082a8648ce3d030107034200044906c959bbd4a88a9bb2554776669e87c51b97d70c20335d4ce3255b72d78f40546a920c709fb415fadd004ebc3db2767f6e1091e2aeac2f11695f8e8311fbb7",
+        "node_role": "PRODUCER",
+        "version": "1.0.0",
+        "created_at": "2026-11-30T10:46:06.745054+00:00"
+      },
+      "allowed_types": [
+        "QUANTUM"
+      ]
+    },
+    "TEST_PRODUCER_15caebf3": {
+      "identity": {
+        "node_id": "TEST_PRODUCER_15caebf3",
+        "public_key": "3059301306072a8648ce3d020106082a8648ce3d03010703420004b1d3bc836b65eb0c7fa7f81c90b6b7f57974b862974beb6f72c4e36238e4aca96cf3b9423bdc1e504f7ab8f983c8f451a0ed2c0afecf975dad7d9fb89dc4a63d",
+        "node_role": "PRODUCER",
+        "version": "1.0.0",
+        "created_at": "2026-11-30T10:46:43.952207+00:00"
+      },
+      "allowed_types": [
+        "QUANTUM"
+      ]
+    },
+    "TEST_PRODUCER_35a3a0ed": {
+      "identity": {
+        "node_id": "TEST_PRODUCER_35a3a0ed",
+        "public_key": "3059301306072a8648ce3d020106082a8648ce3d03010703420004f481dc303e74a6345f36c01af0defd304eebf37d0ed2809b292748dedc7839d0ac6cecec68dbaa5f372033f815726452b5fa3d1d89f2a127666158affcc84e39",
+        "node_role": "PRODUCER",
+        "version": "1.0.0",
+        "created_at": "2026-11-30T10:47:30.161585+00:00"
+      },
+      "allowed_types": [
+        "QUANTUM"
+      ]
     }
   },
   "revoked_keys": []
