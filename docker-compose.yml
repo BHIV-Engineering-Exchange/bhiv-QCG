@@ -1,24 +1,31 @@
-version: '3.8'
-
 services:
   qcg-service:
     build:
       context: .
       dockerfile: Dockerfile
+      target: production
     image: qcg-service:latest
     container_name: qcg-production
     ports:
-      - "8080:8080"
-    environment:
-      - GATEWAY_MODE=hybrid
-      - REPLAY_TTL_SECONDS=3600
-      - BYZANTINE_TOLERANCE_NODES=1
+      - "8091:8080"
+    env_file:
+      - .env
     volumes:
-      - ./logs:/app/logs
+      - qcg_logs:/app/logs
     restart: unless-stopped
+    networks:
+      - qcg_network
     healthcheck:
-      test: [ "CMD", "curl", "-f", "http://localhost:8080/health/live" ]
-      interval: 30s
+      test: ["CMD", "curl", "-f", "http://localhost:8080/health/live"]
+      interval: 15s
       timeout: 10s
       retries: 3
-      start_period: 15s
+      start_period: 20s
+
+volumes:
+  qcg_logs:
+    driver: local
+
+networks:
+  qcg_network:
+    driver: bridge
