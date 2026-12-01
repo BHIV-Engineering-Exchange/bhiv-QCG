@@ -47,6 +47,12 @@ async def root():
         "key_endpoints": [
             "GET  /qcg/health - QCG Platform Health",
             "POST /qcg/verify - QCG Contract Verification",
+            "POST /qcg/telemetry/execution - Record QCG Execution Telemetry",
+            "GET  /qcg/telemetry/execution - Query QCG Execution Telemetry",
+            "POST /qcg/telemetry/contract_lineage - Record QCG Contract Lineage",
+            "GET  /qcg/telemetry/contract_lineage - Query QCG Contract Lineage",
+            "POST /qcg/telemetry/adapter_trace - Record QCG Adapter Trace",
+            "GET  /qcg/telemetry/adapter_trace - Query QCG Adapter Trace",
             "POST /external/execute - External Node Execution",
             "POST /external/platform/integrate - External Node USF Integration",
             "GET  /registry/capabilities/capabilities - List Capabilities",

@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 """
 main.py — Parikshak Engineering Review Runtime Server
 Task ID: T-GOV-002
@@ -34,6 +33,10 @@ from contracts.schemas import (
     VerificationRequest,
     VerificationResponse,
     ErrorEnvelope,
+    EvaluationRuleItem,
+    EvaluationVerdict,
+    ExecutionErrorResponse,
+    ValidationErrorResponse,
 )
 from evaluation_engine.rule_engine import (
     EvaluationEngine,
@@ -42,6 +45,9 @@ from evaluation_engine.rule_engine import (
     BucketEvidenceStorage,
     GovOSLedger,
     SaarthiVisibilityGateway,
+    EvaluationRuleEngine,
+    EvaluationValidationError,
+    ForbiddenPatternViolationError,
 )
 
 # Logger configuration
@@ -260,55 +266,9 @@ def get_audit_trail():
         "ledger_type": "Gov-OS Immutable In-Memory Ledger",
         "timestamp": datetime.now(timezone.utc).isoformat()
     }
-=======
-"""main.py — Parikshak Engineering Review Runtime Server.
-
-Standard: Governed Operational System (Gov-OS) Core Compliance
-Authority: Parikshak Engineering Review Runtime x Niyantran Task Orchestration
-"""
-
-import logging
-from datetime import datetime, timezone
-from typing import Any, Dict, List
-
-from fastapi import FastAPI, HTTPException, Request, Response, status
-from fastapi.responses import JSONResponse
-
-from contracts.schemas import (
-    EvaluationRequest,
-    EvaluationRuleItem,
-    EvaluationVerdict,
-    ExecutionErrorResponse,
-    ValidationErrorResponse,
-)
-from evaluation_engine.rule_engine import (
-    EvaluationEngineException,
-    EvaluationRuleEngine,
-    EvaluationValidationError,
-    ForbiddenPatternViolationError,
-)
-
-logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(message)s")
-log = logging.getLogger("parikshak.runtime")
-
-app = FastAPI(
-    title="PARIKSHAK Engineering Review Runtime API",
-    description="Gov-OS Core Compliant Automated Verification & Review Engine",
-    version="1.0.0",
-)
-
-engine = EvaluationRuleEngine()
 
 
-@app.get("/health", tags=["System"])
-async def health_check():
-    """System health check endpoint."""
-    return {
-        "status": "UP",
-        "service": "PARIKSHAK_EVALUATION_RUNTIME",
-        "standard": "Gov-OS Core Compliance",
-        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
-    }
+rule_engine = EvaluationRuleEngine()
 
 
 @app.get(
@@ -318,7 +278,7 @@ async def health_check():
 )
 async def list_evaluation_rules():
     """Retrieve canonical Gov-OS default evaluation rules."""
-    return engine.DEFAULT_RULES
+    return rule_engine.DEFAULT_RULES
 
 
 @app.post(
@@ -332,10 +292,10 @@ async def list_evaluation_rules():
     },
     tags=["Evaluation Engine"],
 )
-async def evaluate_submission(payload: Dict[str, Any]):
+async def evaluate_parikshak_submission(payload: Dict[str, Any]):
     """Execute evaluation and compute deterministic verdict and score."""
     try:
-        verdict = engine.evaluate_submission(payload)
+        verdict = rule_engine.evaluate_submission(payload)
         return verdict
     except EvaluationValidationError as e:
         return JSONResponse(
@@ -358,7 +318,7 @@ async def evaluate_submission(payload: Dict[str, Any]):
             ).model_dump(),
         )
     except Exception as e:
-        log.error("Unhandled error intercepted by Gov-OS error boundary: %s", str(e))
+        logger.error("Unhandled error intercepted by Gov-OS error boundary: %s", str(e))
         return JSONResponse(
             status_code=status.HTTP_400_BAD_REQUEST,
             content=ValidationErrorResponse(
@@ -368,14 +328,8 @@ async def evaluate_submission(payload: Dict[str, Any]):
                 timestamp_utc=datetime.now(timezone.utc).isoformat(),
             ).model_dump(),
         )
->>>>>>> fc3ed141ac5b1a024e1222b9642fff407ee2851b
 
 
 if __name__ == "__main__":
     import uvicorn
-<<<<<<< HEAD
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=False)
-=======
-    log.info("Starting PARIKSHAK Review Runtime API on port 8081...")
-    uvicorn.run("main:app", host="0.0.0.0", port=8081, reload=False)
->>>>>>> fc3ed141ac5b1a024e1222b9642fff407ee2851b

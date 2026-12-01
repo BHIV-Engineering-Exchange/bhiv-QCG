@@ -2,12 +2,15 @@
 sdk_auth.py — SDK Authentication Helpers
 
 Provides SDK-side authentication header construction and response
-signature verification. Works with any TrustProvider implementation.
+signature verification. Works with any TrustProvider implementation
+and supports Insight Constitutional Runtime (ICR) Bearer execution-token
+authentication (Option A, EXT-QCG-01).
 
 RESPONSIBILITY BOUNDARY
 -----------------------
 SDKAuthenticator OWNS:
     - Building authentication headers for outgoing requests
+      (asymmetric X-Service-* headers + optional Authorization: Bearer <token>)
     - Verifying response signatures from servers
 
 SDKAuthenticator does NOT OWN:
@@ -17,11 +20,12 @@ SDKAuthenticator does NOT OWN:
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
+import os
 from typing import Any, Dict, Optional
 
+import config
 from quantum_trust_provider import TrustProvider, ClassicalTrustProvider, KeyPairResult
 
 logger = logging.getLogger("tantra.platform.sdk.auth")
@@ -34,20 +38,60 @@ class SDKAuthenticator:
     Uses a TrustProvider for all cryptographic operations, ensuring
     that trust level migration (classical → PQ → hybrid) requires
     no code changes in the SDK consumer.
+
+    Also supports ICR Bearer execution-token authentication via an explicit
+    ``execution_token`` constructor parameter or the ``INSIGHT_EXECUTION_TOKEN``
+    environment variable.
     """
 
     def __init__(
         self,
         service_id: str,
         trust_provider: TrustProvider = None,
+        execution_token: Optional[str] = None,
     ):
         self.service_id = service_id
         self._provider = trust_provider or ClassicalTrustProvider()
         self._keypair: Optional[KeyPairResult] = None
+        self._execution_token: Optional[str] = (
+            execution_token.strip() if isinstance(execution_token, str) and execution_token.strip() else None
+        )
 
     def initialise(self):
         """Generate the SDK's own identity keypair."""
         self._keypair = self._provider.generate_key_pair()
+
+    @property
+    def execution_token(self) -> str:
+        """Resolve configured execution token (explicit param > env > config)."""
+        if self._execution_token:
+            return self._execution_token
+        env_token = os.environ.get("INSIGHT_EXECUTION_TOKEN", "")
+        if env_token.strip():
+            return env_token.strip()
+        return getattr(config, "INSIGHT_EXECUTION_TOKEN", "").strip()
+
+    def set_execution_token(self, token: Optional[str]) -> None:
+        """Update or clear the execution token at runtime."""
+        self._execution_token = token.strip() if isinstance(token, str) and token.strip() else None
+
+    @staticmethod
+    def _format_bearer(token: str) -> str:
+        cleaned = token.strip()
+        if cleaned.lower().startswith("bearer "):
+            cleaned = cleaned[7:].strip()
+        return f"Bearer {cleaned}"
+
+    def build_bearer_header(self, execution_token: Optional[str] = None) -> Dict[str, str]:
+        """Return Authorization Bearer header dict if an execution token is configured."""
+        token = (
+            execution_token.strip()
+            if isinstance(execution_token, str) and execution_token.strip()
+            else self.execution_token
+        )
+        if not token:
+            return {}
+        return {"Authorization": self._format_bearer(token)}
 
     @property
     def public_key(self) -> bytes:
@@ -59,7 +103,11 @@ class SDKAuthenticator:
     def public_key_hex(self) -> str:
         return self.public_key.hex()
 
-    def build_auth_headers(self, request_payload: dict) -> Dict[str, str]:
+    def build_auth_headers(
+        self,
+        request_payload: dict,
+        execution_token: Optional[str] = None,
+    ) -> Dict[str, str]:
         """
         Build authentication headers for an outgoing request.
 
@@ -68,6 +116,7 @@ class SDKAuthenticator:
         - X-Service-Signature: signature over the request payload
         - X-Service-PublicKey: hex-encoded public key
         - X-Trust-Level: current trust level
+        - Authorization: Bearer <token> (when execution_token or INSIGHT_EXECUTION_TOKEN is set)
         """
         if not request_payload or not isinstance(request_payload, dict):
             logger.warning("build_auth_headers called with empty or non-dict payload")
@@ -79,12 +128,14 @@ class SDKAuthenticator:
         payload_bytes = json.dumps(request_payload, sort_keys=True, default=str).encode()
         signature = self._provider.sign(payload_bytes, self._keypair.private_key_handle)
 
-        return {
+        headers = {
             "X-Service-ID": self.service_id,
             "X-Service-Signature": signature.hex(),
             "X-Service-PublicKey": self._keypair.public_key.hex(),
             "X-Trust-Level": self._provider.trust_level(),
         }
+        headers.update(self.build_bearer_header(execution_token=execution_token))
+        return headers
 
     def verify_response_signature(
         self,

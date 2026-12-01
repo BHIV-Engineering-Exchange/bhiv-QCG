@@ -1,14 +1,21 @@
-<<<<<<< HEAD
 """
-contracts/schemas.py — Parikshak Engineering Review Runtime Interface Schemas (v1.0)
-Standard: Governed Operational System (Gov-OS) Core Compliance
+contracts/schemas.py — Unified Parikshak & BHIV Enterprise Core Interface Schemas (v1.0)
+Standards:
+- Governed Operational System (Gov-OS) Core Compliance
+- SETU OS Architecture v6.0
+Integration Block: BHIV Core, GC Shakti, Niyantran, Bucket, Gov-OS, Saarthi
 """
 
-from typing import List, Dict, Any, Optional
-from pydantic import BaseModel, Field, ConfigDict
+from __future__ import annotations
+
 from enum import Enum
-from datetime import datetime
+from typing import Any, Dict, List, Optional
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+
+# ==========================================
+# PARIKSHAK Evaluation Engine Runtime (T-GOV-002)
+# ==========================================
 
 class EvaluationState(str, Enum):
     INITIALIZED = "INITIALIZED"
@@ -47,6 +54,7 @@ class CriterionInput(BaseModel):
 
 
 class AutomatedTestSummary(BaseModel):
+    __test__ = False
     model_config = ConfigDict(extra="forbid")
 
     total_tests: int = Field(..., ge=0)
@@ -155,19 +163,11 @@ class ErrorEnvelope(BaseModel):
     details: Optional[List[Dict[str, Any]]] = None
     request_id: str
     timestamp: str
-=======
-"""v1.0 Interface Schemas for BHIV Enterprise Operating System Common Core.
 
-Standard: SETU OS Architecture v6.0
-Integration Block: BHIV Core, GC Shakti, Niyantran, Bucket, Gov-OS, Saarthi
-"""
 
-from __future__ import annotations
-
-from enum import Enum
-from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, ConfigDict, Field, field_validator
-
+# ==========================================
+# BHIV Enterprise Operating System Common Core (SETU OS v6.0)
+# ==========================================
 
 class TaskPriorityEnum(str, Enum):
     P0 = "P0"
@@ -317,11 +317,6 @@ class ExecutionErrorResponse(BaseModel):
     timestamp_utc: str = Field(...)
 
 
-# ==========================================
-# PARIKSHAK Evaluation Engine Schemas (v1.0)
-# Standard: Governed Operational System (Gov-OS)
-# ==========================================
-
 class EvaluationRuleCategory(str, Enum):
     SCHEMA_COMPLIANCE = "SCHEMA_COMPLIANCE"
     TEST_PASS_RATE = "TEST_PASS_RATE"
@@ -380,5 +375,3 @@ class EvaluationVerdict(BaseModel):
     deterministic_verdict_hash: str = Field(..., min_length=64, max_length=64, description="Canonical SHA-256 state hash")
     timestamp_utc: str = Field(...)
     next_task_recommendation: Optional[str] = Field(None)
-
->>>>>>> fc3ed141ac5b1a024e1222b9642fff407ee2851b

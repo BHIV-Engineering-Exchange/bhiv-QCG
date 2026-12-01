@@ -1,57 +1,25 @@
 {
-  "sequence_counter": 5,
+  "sequence_counter": 4,
   "entries": {
-<<<<<<< HEAD
-    "56354ee0-af47-430d-810a-9c712db5e295": {
-      "message_id": "56354ee0-af47-430d-810a-9c712db5e295",
+    "verify-trace-c1cdc211": {
+      "message_id": "verify-trace-c1cdc211",
       "sequence_number": 1,
-      "issued_at": 1795259914.992747
+      "issued_at": 1796145184.4411383
     },
-    "7faabd4d-b263-4d69-85b7-ff6d5e035825": {
-      "message_id": "7faabd4d-b263-4d69-85b7-ff6d5e035825",
+    "verify-trace-c07db32a": {
+      "message_id": "verify-trace-c07db32a",
       "sequence_number": 2,
-      "issued_at": 1795259915.1210167
+      "issued_at": 1796145284.1912632
     },
-    "f8514f34-4663-4132-ab84-663e2fd2bc74": {
-      "message_id": "f8514f34-4663-4132-ab84-663e2fd2bc74",
+    "verify-trace-5717ffa0": {
+      "message_id": "verify-trace-5717ffa0",
       "sequence_number": 3,
-      "issued_at": 1795259915.2470667
+      "issued_at": 1796145336.9714153
     },
-    "121d9751-c8c7-48b4-a9ce-541ccc6de8e3": {
-      "message_id": "121d9751-c8c7-48b4-a9ce-541ccc6de8e3",
+    "verify-trace-28ca3bc7": {
+      "message_id": "verify-trace-28ca3bc7",
       "sequence_number": 4,
-      "issued_at": 1795259915.3086154
-    },
-    "687408ee-f5e3-4db4-ae26-c32771477554": {
-      "message_id": "687408ee-f5e3-4db4-ae26-c32771477554",
-      "sequence_number": 5,
-      "issued_at": 1795259915.3703763
-=======
-    "abee773c-c198-4397-9bba-6162d01e9f97": {
-      "message_id": "abee773c-c198-4397-9bba-6162d01e9f97",
-      "sequence_number": 1,
-      "issued_at": 1794826919.198038
-    },
-    "b8a932e9-015f-45ae-923b-55825f550139": {
-      "message_id": "b8a932e9-015f-45ae-923b-55825f550139",
-      "sequence_number": 2,
-      "issued_at": 1794826973.7344954
-    },
-    "ae94dded-cb80-4df2-8fc6-ebb524eb6028": {
-      "message_id": "ae94dded-cb80-4df2-8fc6-ebb524eb6028",
-      "sequence_number": 3,
-      "issued_at": 1794827019.407295
-    },
-    "135901a8-e927-421c-a724-ded45e1d46d6": {
-      "message_id": "135901a8-e927-421c-a724-ded45e1d46d6",
-      "sequence_number": 4,
-      "issued_at": 1794827025.5813463
-    },
-    "1d587e19-da21-4e56-a5e8-b034ec901533": {
-      "message_id": "1d587e19-da21-4e56-a5e8-b034ec901533",
-      "sequence_number": 5,
-      "issued_at": 1794827036.468114
->>>>>>> fc3ed141ac5b1a024e1222b9642fff407ee2851b
+      "issued_at": 1796145418.3754885
     }
   }
 }

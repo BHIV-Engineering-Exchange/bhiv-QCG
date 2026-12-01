@@ -366,12 +366,27 @@ class HardwareAdapter:
             readout = err.get("readout_error", 0.0)
             confidence = max(0.1, 1.0 - (readout * 2))
 
+        is_simulated = bool(
+            hardware_envelope.get("is_simulated", False)
+            or hardware_envelope.get("execution_metadata", {}).get("simulated", False)
+            or (
+                "hardware_access" in hardware_envelope
+                and not bool(hardware_envelope.get("hardware_access"))
+            )
+        )
+        execution_path = (
+            hardware_envelope.get("execution_classification", "QUANTUM_LOCAL")
+            if is_simulated
+            else "QUANTUM_LIVE"
+        )
+
         constraints = {
             "qubits_required": hardware_envelope.get("qubits_required", 0),
             "circuit_depth": hardware_envelope.get("circuit_depth", 0),
             "execution_metadata": hardware_envelope.get("execution_metadata", {}),
-            "execution_path": "QUANTUM_LIVE",
-            "hardware_arrival_provenance": True
+            "execution_path": execution_path,
+            "is_simulated": is_simulated,
+            "hardware_arrival_provenance": not is_simulated,
         }
 
         trace_id = _deterministic_trace_id(

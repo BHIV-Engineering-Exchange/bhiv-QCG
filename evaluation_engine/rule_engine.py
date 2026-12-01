@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 """
 evaluation_engine/rule_engine.py — Parikshak Evaluation Engine Logic & Verification Runtime
 Task ID: T-GOV-002
@@ -11,6 +10,8 @@ Enforces:
 4. Deterministic SHA-256 state hashing (identical across 50+ consecutive runs)
 5. BHIV Ecosystem integration (GC Shakti, Niyantran, Bucket, Gov-OS, Saarthi)
 """
+
+from __future__ import annotations
 
 import json
 import hashlib
@@ -410,22 +411,15 @@ class EvaluationEngine:
                 "Gov-OS core compliance verified."
             ]
         )
-=======
-"""PARIKSHAK Evaluation Rule Engine Implementation.
 
-Standard: Governed Operational System (Gov-OS) Core Compliance
-Authority: Parikshak Engineering Review Runtime
-"""
 
-from __future__ import annotations
+# ============================================================================
+# PARIKSHAK Evaluation Rule Engine (SETU OS v6.0 / PDF Report Suite)
+# ============================================================================
 
 import copy
-import hashlib
-import json
 import os
 import uuid
-from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
 
 from pydantic import ValidationError
 from reportlab.lib import colors
@@ -739,4 +733,3 @@ class EvaluationRuleEngine:
         elements.append(crit_table)
         doc.build(elements)
         return output_path
->>>>>>> fc3ed141ac5b1a024e1222b9642fff407ee2851b
