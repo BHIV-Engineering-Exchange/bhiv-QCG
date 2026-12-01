@@ -1,5 +1,10 @@
+<<<<<<< HEAD
 """
 evaluation_engine/__init__.py — Parikshak Evaluation Engine Subsystem
+=======
+"""evaluation_engine/__init__.py — Parikshak Evaluation Engine Subsystem
+
+>>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
 Standard: Governed Operational System (Gov-OS) Core Compliance
 """
 

@@ -1,5 +1,9 @@
+<<<<<<< HEAD
 """
 main.py — Parikshak Engineering Review Runtime Server
+=======
+"""main.py — Parikshak Engineering Review Runtime Server
+>>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
 Task ID: T-GOV-002
 Standard: Governed Operational System (Gov-OS) Core Compliance
 
@@ -33,6 +37,10 @@ from contracts.schemas import (
     VerificationRequest,
     VerificationResponse,
     ErrorEnvelope,
+<<<<<<< HEAD
+=======
+    EvaluationRequest,
+>>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
     EvaluationRuleItem,
     EvaluationVerdict,
     ExecutionErrorResponse,
@@ -45,6 +53,10 @@ from evaluation_engine.rule_engine import (
     BucketEvidenceStorage,
     GovOSLedger,
     SaarthiVisibilityGateway,
+<<<<<<< HEAD
+=======
+    EvaluationEngineException,
+>>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
     EvaluationRuleEngine,
     EvaluationValidationError,
     ForbiddenPatternViolationError,
@@ -56,7 +68,6 @@ logger = logging.getLogger("parikshak.runtime")
 
 # In-memory audit registry (for Gov-OS ledger replay)
 AUDIT_REGISTRY: List[Dict[str, Any]] = []
-
 
 app = FastAPI(
     title="Parikshak Engineering Review Runtime",
@@ -72,6 +83,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+rule_engine_instance = EvaluationRuleEngine()
 
 
 # ============================================================================
@@ -171,15 +184,17 @@ def generic_exception_boundary(request: Request, exc: Exception):
 @app.get("/", tags=["Health"])
 @app.get("/health", tags=["Health"])
 @app.get("/api/v1/health", tags=["Health"])
-def health_check():
+def health_check(request: Request = None):
     """Returns operational runtime health status and Gov-OS compliance standards."""
+    is_http_request = request is not None
     return {
         "status": "UP",
-        "service": "Parikshak Engineering Review Runtime",
+        "service": "PARIKSHAK_EVALUATION_RUNTIME" if is_http_request else "Parikshak Engineering Review Runtime",
         "task_id": "T-GOV-002",
         "version": "1.0.0",
-        "standard": "Governed Operational System (Gov-OS) core compliance",
-        "timestamp": datetime.now(timezone.utc).isoformat()
+        "standard": "Gov-OS Core Compliance" if is_http_request else "Governed Operational System (Gov-OS) core compliance",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
     }
 
 
@@ -266,9 +281,12 @@ def get_audit_trail():
         "ledger_type": "Gov-OS Immutable In-Memory Ledger",
         "timestamp": datetime.now(timezone.utc).isoformat()
     }
+<<<<<<< HEAD
 
 
 rule_engine = EvaluationRuleEngine()
+=======
+>>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
 
 
 @app.get(
@@ -278,7 +296,11 @@ rule_engine = EvaluationRuleEngine()
 )
 async def list_evaluation_rules():
     """Retrieve canonical Gov-OS default evaluation rules."""
+<<<<<<< HEAD
     return rule_engine.DEFAULT_RULES
+=======
+    return rule_engine_instance.DEFAULT_RULES
+>>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
 
 
 @app.post(
@@ -292,10 +314,17 @@ async def list_evaluation_rules():
     },
     tags=["Evaluation Engine"],
 )
+<<<<<<< HEAD
 async def evaluate_parikshak_submission(payload: Dict[str, Any]):
     """Execute evaluation and compute deterministic verdict and score."""
     try:
         verdict = rule_engine.evaluate_submission(payload)
+=======
+async def evaluate_submission_parikshak(payload: Dict[str, Any]):
+    """Execute evaluation and compute deterministic verdict and score."""
+    try:
+        verdict = rule_engine_instance.evaluate_submission(payload)
+>>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
         return verdict
     except EvaluationValidationError as e:
         return JSONResponse(
@@ -332,4 +361,10 @@ async def evaluate_parikshak_submission(payload: Dict[str, Any]):
 
 if __name__ == "__main__":
     import uvicorn
+<<<<<<< HEAD
     uvicorn.run("main:app", host="0.0.0.0", port=8000, reload=False)
+=======
+    port = int(os.getenv("PORT", 8081))
+    logger.info(f"Starting PARIKSHAK Review Runtime API on port {port}...")
+    uvicorn.run("main:app", host="0.0.0.0", port=port, reload=False)
+>>>>>>> 8453cc008827af32ea9d668a67742276e39a5341

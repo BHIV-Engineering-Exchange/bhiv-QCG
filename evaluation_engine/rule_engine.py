@@ -1,3 +1,8 @@
+<<<<<<< HEAD
+=======
+from __future__ import annotations
+
+>>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
 """
 evaluation_engine/rule_engine.py — Parikshak Evaluation Engine Logic & Verification Runtime
 Task ID: T-GOV-002
@@ -411,10 +416,15 @@ class EvaluationEngine:
                 "Gov-OS core compliance verified."
             ]
         )
+<<<<<<< HEAD
 
 
 # ============================================================================
 # PARIKSHAK Evaluation Rule Engine (SETU OS v6.0 / PDF Report Suite)
+=======
+# ============================================================================
+# PARIKSHAK Evaluation Rule Engine Implementation (Gov-OS Compliance)
+>>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
 # ============================================================================
 
 import copy
