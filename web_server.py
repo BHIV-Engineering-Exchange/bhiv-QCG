@@ -14,12 +14,20 @@ import json
 import logging
 import time
 import uuid
+<<<<<<< HEAD
+from typing import Dict, Any, List, Optional
+
+from fastapi import FastAPI, HTTPException, Request, Response, Header, Depends, Query
+from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel, ConfigDict, Field
+=======
 from typing import Dict, Any, Optional, List
 
 from fastapi import FastAPI, HTTPException, Request, Response, Header, Depends
 from fastapi.responses import PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+>>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
 
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry import trace
@@ -35,6 +43,8 @@ trace.get_tracer_provider().add_span_processor(
 from integration_harness import TANTRAIntegrationHarness
 from integration_interfaces import CapabilityDiscoveryInterface
 from provenance_api import execution_certificate, execution_history
+from observability import TraceStore
+import config as qcg_config
 from datetime import datetime, timezone
 import logging
 log = logging.getLogger("qcg.web_server")
@@ -61,6 +71,9 @@ FastAPIInstrumentor.instrument_app(app)
 # BHIV Enterprise Core Router (SETU OS Architecture v6.0)
 app.include_router(enterprise_core_router)
 
+<<<<<<< HEAD
+# Global harness and trace store instances
+=======
 # Mount Studio Web UI
 _ui_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
 if os.path.exists(_ui_dir):
@@ -71,7 +84,9 @@ async def root_redirect():
     return RedirectResponse(url="/studio/")
 
 # Global harness instance
+>>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
 harness = TANTRAIntegrationHarness()
+trace_store = TraceStore()
 
 import os
 import json
@@ -158,10 +173,11 @@ async def get_capabilities():
     return CapabilityDiscoveryInterface.discover_capabilities()
 
 @app.post("/verify", tags=["Integration"])
+@app.post("/qcg/verify", tags=["Integration"])
 async def verify_contract(payload: VerifyRequest):
     """
     Synchronous end-to-end integration flow verification.
-    Primary ingestion pipeline for BHIV contracts from Pravah/NICAI.
+    Primary ingestion pipeline for BHIV contracts from Pravah/NICAI/ICR.
     """
     import uuid
     from datetime import datetime, timezone
@@ -219,6 +235,28 @@ async def verify_contract(payload: VerifyRequest):
     
     if not success:
         raise HTTPException(status_code=422, detail=result)
+
+    # Record observability trace entries for ICR LiveTraceStore alignment
+    try:
+        resolved_trace_id = result.get("trace_id") or contract_dict.get("trace_id", "unknown")
+        exec_stage = result.get("stages", {}).get("execution", {})
+        trace_store.record_execution_trace(
+            trace_id=resolved_trace_id,
+            contract_hash=contract_dict.get("payload_hash", ""),
+            ack=exec_stage.get("ack", "ACK:OK"),
+            runtime_hash=exec_stage.get("runtime_hash", ""),
+            confidence=float(contract_dict.get("confidence", 1.0)),
+        )
+        trace_store.record_contract_lineage(
+            trace_id=resolved_trace_id,
+            contract_version=str(contract_dict.get("contract_version", "2.0.0")),
+            producer_type=str(contract_dict.get("producer_type", "QUANTUM")),
+            governance_decisions=["REPLAY_VERIFIED", "TRUST_VERIFIED", "CONSENSUS_VERIFIED"],
+            final_ack=result.get("flow_status", "COMPLETED"),
+        )
+    except Exception as trace_exc:
+        log.warning(f"Non-fatal telemetry recording error in /verify: {trace_exc}")
+
     return result
 
 @app.get("/evidence/certificate/{execution_id}", tags=["Provenance"])
@@ -342,7 +380,59 @@ async def replay_lineage(trace_id: str):
         return {"message_id": trace_id, "verdict": v_dict}
     raise HTTPException(status_code=404, detail="Trace ID not found in replay registry")
 
+class ExecutionTelemetryPayload(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    trace_id: str
+    contract_hash: str = ""
+    ack: str = "ACK:OK"
+    runtime_hash: str = ""
+    confidence: float = 1.0
+    execution_id: Optional[str] = None
+    status: Optional[str] = None
+    metadata: Optional[Dict[str, Any]] = Field(default_factory=dict)
+
+
+class ContractLineageTelemetryPayload(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    trace_id: str
+    contract_version: str = "2.0.0"
+    producer_type: str = "QUANTUM"
+    governance_decisions: List[str] = Field(default_factory=list)
+    final_ack: str = "ACK:OK"
+    parent_trace_id: Optional[str] = None
+    metadata: Optional[Dict[str, Any]] = Field(default_factory=dict)
+
+
+class AdapterTraceTelemetryPayload(BaseModel):
+    model_config = ConfigDict(extra="allow")
+    trace_id: str
+    adapter_type: str = "HardwareAdapter"
+    producer_type: str = "QUANTUM"
+    input_hash: str = ""
+    output_hash: str = ""
+    metadata: Optional[Dict[str, Any]] = Field(default_factory=dict)
+
+
+def _verify_telemetry_auth(authorization: Optional[str] = Header(None)) -> None:
+    """
+    Validate Bearer execution token when QCG_TELEMETRY_AUTH_REQUIRED=true
+    and INSIGHT_EXECUTION_TOKEN is configured.
+    """
+    expected_token = getattr(qcg_config, "INSIGHT_EXECUTION_TOKEN", "") or os.environ.get("INSIGHT_EXECUTION_TOKEN", "")
+    auth_required = getattr(qcg_config, "TELEMETRY_AUTH_REQUIRED", False)
+    if not auth_required:
+        return
+    if not expected_token:
+        raise HTTPException(status_code=500, detail="Telemetry auth enabled but INSIGHT_EXECUTION_TOKEN is not configured")
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Missing or invalid Authorization Bearer token")
+    provided = authorization[7:].strip()
+    if provided != expected_token.strip():
+        raise HTTPException(status_code=403, detail="Invalid execution token")
+
+
 @app.get("/telemetry/metrics", tags=["Observability"])
+@app.get("/qcg/telemetry/metrics", tags=["Observability"])
 async def get_telemetry_metrics():
     """Enterprise telemetry integration point exporting detailed metric instrumentation."""
     health_data = harness.health_iface.get_health()
@@ -358,6 +448,7 @@ async def get_telemetry_metrics():
     }
 
 @app.get("/telemetry/traces/{trace_id}", tags=["Observability"])
+@app.get("/qcg/telemetry/traces/{trace_id}", tags=["Observability"])
 async def get_telemetry_trace(trace_id: str):
     """Retrieve full trace lifecycle data compatible with OpenTelemetry."""
     mapping = load_invocation_map()
@@ -376,6 +467,198 @@ async def get_telemetry_trace(trace_id: str):
     if not span_data:
         raise HTTPException(status_code=404, detail="No trace data available for the given reference.")
     return {"spans": span_data}
+
+
+@app.post("/telemetry/execution", tags=["Observability"])
+@app.post("/qcg/telemetry/execution", tags=["Observability"])
+async def record_execution_telemetry(
+    payload: ExecutionTelemetryPayload,
+    authorization: Optional[str] = Header(None),
+):
+    """Record execution telemetry from ICR LiveTraceStore or QCG runtime."""
+    _verify_telemetry_auth(authorization)
+    entry = trace_store.record_execution_trace(
+        trace_id=payload.trace_id,
+        contract_hash=payload.contract_hash,
+        ack=payload.ack,
+        runtime_hash=payload.runtime_hash,
+        confidence=payload.confidence,
+    )
+    return {
+        "status": "RECORDED",
+        "trace_id": entry.trace_id,
+        "trace_type": entry.trace_type,
+        "sequence": entry.sequence,
+        "entry_hash": entry.entry_hash,
+        "timestamp": entry.timestamp,
+    }
+
+
+@app.get("/telemetry/execution", tags=["Observability"])
+@app.get("/qcg/telemetry/execution", tags=["Observability"])
+async def query_execution_telemetry(
+    trace_id: Optional[str] = Query(None),
+    authorization: Optional[str] = Header(None),
+):
+    """Query execution telemetry entries (optionally filtered by trace_id)."""
+    _verify_telemetry_auth(authorization)
+    mapping = load_invocation_map()
+    resolved = mapping.get(trace_id, trace_id) if trace_id else None
+    entries = [e.to_dict() for e in trace_store.query(trace_id=resolved, trace_type="execution")]
+    return {
+        "status": "OK",
+        "trace_type": "execution",
+        "count": len(entries),
+        "entries": entries,
+    }
+
+
+@app.get("/telemetry/execution/{trace_id}", tags=["Observability"])
+@app.get("/qcg/telemetry/execution/{trace_id}", tags=["Observability"])
+async def get_execution_telemetry_by_trace(
+    trace_id: str,
+    authorization: Optional[str] = Header(None),
+):
+    """Query execution telemetry entries for a specific trace_id."""
+    _verify_telemetry_auth(authorization)
+    mapping = load_invocation_map()
+    resolved = mapping.get(trace_id, trace_id)
+    entries = [e.to_dict() for e in trace_store.query(trace_id=resolved, trace_type="execution")]
+    return {
+        "status": "OK",
+        "trace_id": resolved,
+        "trace_type": "execution",
+        "count": len(entries),
+        "entries": entries,
+    }
+
+
+@app.post("/telemetry/contract_lineage", tags=["Observability"])
+@app.post("/qcg/telemetry/contract_lineage", tags=["Observability"])
+async def record_contract_lineage_telemetry(
+    payload: ContractLineageTelemetryPayload,
+    authorization: Optional[str] = Header(None),
+):
+    """Record contract lineage telemetry from ICR LiveTraceStore or QCG runtime."""
+    _verify_telemetry_auth(authorization)
+    entry = trace_store.record_contract_lineage(
+        trace_id=payload.trace_id,
+        contract_version=payload.contract_version,
+        producer_type=payload.producer_type,
+        governance_decisions=payload.governance_decisions,
+        final_ack=payload.final_ack,
+    )
+    return {
+        "status": "RECORDED",
+        "trace_id": entry.trace_id,
+        "trace_type": entry.trace_type,
+        "sequence": entry.sequence,
+        "entry_hash": entry.entry_hash,
+        "timestamp": entry.timestamp,
+    }
+
+
+@app.get("/telemetry/contract_lineage", tags=["Observability"])
+@app.get("/qcg/telemetry/contract_lineage", tags=["Observability"])
+async def query_contract_lineage_telemetry(
+    trace_id: Optional[str] = Query(None),
+    authorization: Optional[str] = Header(None),
+):
+    """Query contract lineage telemetry entries (optionally filtered by trace_id)."""
+    _verify_telemetry_auth(authorization)
+    mapping = load_invocation_map()
+    resolved = mapping.get(trace_id, trace_id) if trace_id else None
+    entries = [e.to_dict() for e in trace_store.query(trace_id=resolved, trace_type="contract_lineage")]
+    return {
+        "status": "OK",
+        "trace_type": "contract_lineage",
+        "count": len(entries),
+        "entries": entries,
+    }
+
+
+@app.get("/telemetry/contract_lineage/{trace_id}", tags=["Observability"])
+@app.get("/qcg/telemetry/contract_lineage/{trace_id}", tags=["Observability"])
+async def get_contract_lineage_telemetry_by_trace(
+    trace_id: str,
+    authorization: Optional[str] = Header(None),
+):
+    """Query contract lineage telemetry entries for a specific trace_id."""
+    _verify_telemetry_auth(authorization)
+    mapping = load_invocation_map()
+    resolved = mapping.get(trace_id, trace_id)
+    entries = [e.to_dict() for e in trace_store.query(trace_id=resolved, trace_type="contract_lineage")]
+    return {
+        "status": "OK",
+        "trace_id": resolved,
+        "trace_type": "contract_lineage",
+        "count": len(entries),
+        "entries": entries,
+    }
+
+
+@app.post("/telemetry/adapter_trace", tags=["Observability"])
+@app.post("/qcg/telemetry/adapter_trace", tags=["Observability"])
+async def record_adapter_trace_telemetry(
+    payload: AdapterTraceTelemetryPayload,
+    authorization: Optional[str] = Header(None),
+):
+    """Record adapter trace telemetry from ICR LiveTraceStore or QCG runtime."""
+    _verify_telemetry_auth(authorization)
+    entry = trace_store.record_adapter_trace(
+        trace_id=payload.trace_id,
+        adapter_type=payload.adapter_type,
+        producer_type=payload.producer_type,
+        input_hash=payload.input_hash,
+        output_hash=payload.output_hash,
+    )
+    return {
+        "status": "RECORDED",
+        "trace_id": entry.trace_id,
+        "trace_type": entry.trace_type,
+        "sequence": entry.sequence,
+        "entry_hash": entry.entry_hash,
+        "timestamp": entry.timestamp,
+    }
+
+
+@app.get("/telemetry/adapter_trace", tags=["Observability"])
+@app.get("/qcg/telemetry/adapter_trace", tags=["Observability"])
+async def query_adapter_trace_telemetry(
+    trace_id: Optional[str] = Query(None),
+    authorization: Optional[str] = Header(None),
+):
+    """Query adapter trace telemetry entries (optionally filtered by trace_id)."""
+    _verify_telemetry_auth(authorization)
+    mapping = load_invocation_map()
+    resolved = mapping.get(trace_id, trace_id) if trace_id else None
+    entries = [e.to_dict() for e in trace_store.query(trace_id=resolved, trace_type="adapter")]
+    return {
+        "status": "OK",
+        "trace_type": "adapter",
+        "count": len(entries),
+        "entries": entries,
+    }
+
+
+@app.get("/telemetry/adapter_trace/{trace_id}", tags=["Observability"])
+@app.get("/qcg/telemetry/adapter_trace/{trace_id}", tags=["Observability"])
+async def get_adapter_trace_telemetry_by_trace(
+    trace_id: str,
+    authorization: Optional[str] = Header(None),
+):
+    """Query adapter trace telemetry entries for a specific trace_id."""
+    _verify_telemetry_auth(authorization)
+    mapping = load_invocation_map()
+    resolved = mapping.get(trace_id, trace_id)
+    entries = [e.to_dict() for e in trace_store.query(trace_id=resolved, trace_type="adapter")]
+    return {
+        "status": "OK",
+        "trace_id": resolved,
+        "trace_type": "adapter",
+        "count": len(entries),
+        "entries": entries,
+    }
 
 
 # ---------------------------------------------------------------------------

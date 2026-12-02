@@ -1,0 +1,81 @@
+# Git
+.git
+.gitignore
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+*.pyd
+.Python
+pip-log.txt
+pip-delete-this-directory.txt
+.tox/
+.coverage
+.coverage.*
+.cache/
+nosetests.xml
+coverage.xml
+*.cover
+.mypy_cache/
+.pytest_cache/
+.hypothesis/
+
+# Virtual environments
+venv/
+env/
+ENV/
+
+# IDE & OS
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# Logs
+logs/
+*.log
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+
+# CI/CD & Orchestration
+.github/
+docker-compose*.yml
+k8s/
+render.yaml
+
+# Tests, Proofs, Scratch & Non-runtime Artifacts
+tests/
+load_testing/
+scratch/
+demo_ss/
+QCG_images_proofs/
+DEP/
+INDIVIDUAL_ASSIGNMENTS/
+BHQ_INFRA_001_PROGRAMME_ALIGNMENT/
+code_packets/
+SIMULATION/
+docs/
+*.pdf
+*.zip
+test_out*.txt
+test_report.txt
+determinism_out.txt
+output.txt
+stt_logs_out*.txt
+
+# Documentation (keep README.md)
+*.md
+!README.md

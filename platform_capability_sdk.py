@@ -249,10 +249,15 @@ class PlatformCapabilitySDK:
         retry_base_delay: float = None,
         retry_max_delay: float = None,
         request_timeout: int = None,
+        execution_token: Optional[str] = None,
     ):
         self.discovery_urls = discovery_urls or [f"http://127.0.0.1:{config.DISCOVERY_PORT_BASE}"]
         self._trust_provider = trust_provider or ClassicalTrustProvider()
-        self._authenticator = SDKAuthenticator(service_id, self._trust_provider)
+        self._authenticator = SDKAuthenticator(
+            service_id,
+            self._trust_provider,
+            execution_token=execution_token,
+        )
         self._authenticator.initialise()
 
         self._max_retries = max_retries or config.SDK_MAX_RETRIES
@@ -466,6 +471,7 @@ class PlatformCapabilitySDK:
         operation: str,
         payload: dict,
         version: str = "1.0.0",
+        execution_token: Optional[str] = None,
     ) -> InvocationResult:
         """
         Invoke a capability through the full SDK pipeline:
@@ -591,7 +597,11 @@ class PlatformCapabilitySDK:
                 # In a real implementation, this would call the service's execution endpoint
                 endpoint = service.get("endpoints", {}).get("execution", "")
                 if endpoint:
-                    response = self._http_post(endpoint, request_payload)
+                    response = self._http_post(
+                        endpoint,
+                        request_payload,
+                        execution_token=execution_token,
+                    )
                 else:
                     # Fallback: use discovery endpoint
                     response = self._http_get(
@@ -694,6 +704,8 @@ class PlatformCapabilitySDK:
             req.add_header("Content-Type", "application/json")
             req.add_header("X-SDK-Version", "1.0.0")
             req.add_header("X-Trust-Level", self._trust_provider.trust_level())
+            for key, value in self._authenticator.build_bearer_header().items():
+                req.add_header(key, value)
 
             start = time.time()
             with urllib.request.urlopen(req, timeout=self._request_timeout) as resp:
@@ -705,7 +717,12 @@ class PlatformCapabilitySDK:
             self._metrics.record_error(f"HTTP_GET:{type(e).__name__}")
             raise
 
-    def _http_post(self, url: str, data: dict) -> dict:
+    def _http_post(
+        self,
+        url: str,
+        data: dict,
+        execution_token: Optional[str] = None,
+    ) -> dict:
         """HTTP POST with timeout, returns parsed JSON."""
         try:
             payload = json.dumps(data, default=str).encode("utf-8")
@@ -714,8 +731,11 @@ class PlatformCapabilitySDK:
             req.add_header("X-SDK-Version", "1.0.0")
             req.add_header("X-Trust-Level", self._trust_provider.trust_level())
 
-            # Add auth headers
-            auth_headers = self._authenticator.build_auth_headers(data)
+            # Add auth headers (asymmetric X-Service-* + Bearer token if configured)
+            auth_headers = self._authenticator.build_auth_headers(
+                data,
+                execution_token=execution_token,
+            )
             for key, value in auth_headers.items():
                 req.add_header(key, value)
 

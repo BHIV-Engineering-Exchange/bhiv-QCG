@@ -139,6 +139,10 @@ GANESH_API_URL: str                 = _str("QCG_GANESH_API_URL", "https://bhiv-q
 GANESH_TIMEOUT: int                 = _int("QCG_GANESH_TIMEOUT_SECONDS", 60)
 GANESH_ENABLED: bool                = os.environ.get("QCG_GANESH_ENABLED", "true").lower() in ("true", "1", "yes")
 
+# -- ICR (Insight Constitutional Runtime) Integration Auth -------------------
+INSIGHT_EXECUTION_TOKEN: str        = _str("INSIGHT_EXECUTION_TOKEN", "")
+TELEMETRY_AUTH_REQUIRED: bool       = _str("QCG_TELEMETRY_AUTH_REQUIRED", "false").lower() == "true"
+
 
 def validate():
     """Validate config at startup. Raises ValueError on bad values."""
