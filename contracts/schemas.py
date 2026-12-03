@@ -1,39 +1,22 @@
-<<<<<<< HEAD
 """
 contracts/schemas.py — Unified Parikshak & BHIV Enterprise Core Interface Schemas (v1.0)
 Standards:
 - Governed Operational System (Gov-OS) Core Compliance
 - SETU OS Architecture v6.0
 Integration Block: BHIV Core, GC Shakti, Niyantran, Bucket, Gov-OS, Saarthi
-=======
-"""contracts/schemas.py — Unified Interface Schemas (v1.0)
-
-Standards:
-- SETU OS Architecture v6.0 (Enterprise Core)
-- Governed Operational System (Gov-OS) Core Compliance (PARIKSHAK Evaluation Runtime)
->>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
 """
 
 from __future__ import annotations
 
-<<<<<<< HEAD
-=======
 from datetime import datetime
->>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
 from enum import Enum
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
-<<<<<<< HEAD
-# ==========================================
-# PARIKSHAK Evaluation Engine Runtime (T-GOV-002)
-# ==========================================
-=======
 # ============================================================================
 # PARIKSHAK Review Runtime Interface Schemas (Gov-OS Compliance)
 # ============================================================================
->>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
 
 class EvaluationState(str, Enum):
     INITIALIZED = "INITIALIZED"
@@ -183,15 +166,9 @@ class ErrorEnvelope(BaseModel):
     timestamp: str
 
 
-<<<<<<< HEAD
-# ==========================================
-# BHIV Enterprise Operating System Common Core (SETU OS v6.0)
-# ==========================================
-=======
 # ============================================================================
 # BHIV Enterprise Common Core Schemas (SETU OS Architecture v6.0)
 # ============================================================================
->>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
 
 class TaskPriorityEnum(str, Enum):
     P0 = "P0"
@@ -341,13 +318,9 @@ class ExecutionErrorResponse(BaseModel):
     timestamp_utc: str = Field(...)
 
 
-<<<<<<< HEAD
-=======
 # ============================================================================
 # Additional PARIKSHAK Rule Engine Schemas (Gov-OS)
 # ============================================================================
-
->>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
 class EvaluationRuleCategory(str, Enum):
     SCHEMA_COMPLIANCE = "SCHEMA_COMPLIANCE"
     TEST_PASS_RATE = "TEST_PASS_RATE"

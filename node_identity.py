@@ -76,8 +76,29 @@ class NodeSigner:
     The private key never leaves this object.
     """
 
-    def __init__(self, node_id: str, node_role: str = "EXECUTION_NODE", version: str = "1.0.0"):
-        self._private_key = ec.generate_private_key(ec.SECP256R1())
+    def __init__(
+        self,
+        node_id: str,
+        node_role: str = "EXECUTION_NODE",
+        version: str = "1.0.0",
+        key_path: str | None = None,
+    ):
+        if key_path:
+            import os
+            if os.path.exists(key_path):
+                with open(key_path, "rb") as f:
+                    self._private_key = serialization.load_pem_private_key(f.read(), password=None)
+            else:
+                self._private_key = ec.generate_private_key(ec.SECP256R1())
+                pem_bytes = self._private_key.private_bytes(
+                    encoding=serialization.Encoding.PEM,
+                    format=serialization.PrivateFormat.PKCS8,
+                    encryption_algorithm=serialization.NoEncryption(),
+                )
+                with open(key_path, "wb") as f:
+                    f.write(pem_bytes)
+        else:
+            self._private_key = ec.generate_private_key(ec.SECP256R1())
         pub_der = self._private_key.public_key().public_bytes(
             encoding=serialization.Encoding.DER,
             format=serialization.PublicFormat.SubjectPublicKeyInfo,
