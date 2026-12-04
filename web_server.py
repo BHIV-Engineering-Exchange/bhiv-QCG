@@ -158,9 +158,20 @@ async def get_metrics_json():
 def _get_gateway_signer():
     """Return the persistent QCG gateway ECDSA P-256 signer (stable across restarts)."""
     if not hasattr(app, "gateway_signer"):
-        from node_identity import NodeSigner
+        from node_identity import NodeIdentity, NodeSigner
         key_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".qcg_gateway_key.pem")
         app.gateway_signer = NodeSigner("QCG-GATEWAY-CORE", "QUANTUM", key_path=key_path)
+        reg_key = harness.trust_registry.public_key(app.gateway_signer.node_id)
+        if reg_key != app.gateway_signer.public_key_hex:
+            harness.trust_registry.register(
+                NodeIdentity(
+                    node_id=app.gateway_signer.node_id,
+                    public_key=app.gateway_signer.public_key_hex,
+                    node_role="PRODUCER",
+                    version="1.0.0",
+                ),
+                allowed_types={"QUANTUM", "CLASSICAL", "HYBRID"},
+            )
     return app.gateway_signer
 
 @app.get("/capabilities", tags=["Capabilities"])
@@ -205,7 +216,7 @@ async def verify_contract(payload: VerifyRequest, authorization: Optional[str] =
 
     # Adapt raw untyped payload OR unsigned BIQOS bridge envelope (with Bearer auth) into signed ComputationExecutionContract
     is_proxy_signed = False
-    has_bearer = bool(authorization and authorization.startswith("Bearer "))
+    has_bearer = isinstance(authorization, str) and authorization.startswith("Bearer ")
     is_unsigned_biqos_bridge = (
         "producer_type" in contract_raw
         and not contract_raw.get("producer_signature")

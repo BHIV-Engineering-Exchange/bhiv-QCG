@@ -22,11 +22,7 @@ The transformation of **Parikshak Engineering Review Runtime** into a government
 
 Reviewers, developers, and governance authorities consume deterministic reviews and cryptographic runtime proof without context switching.
 
-<<<<<<< HEAD
-### 📋 Definition of Done Verification Matrix
-=======
 ### 📋 Definition of Done: T-GOV-002 (Parikshak Review Runtime)
->>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
 
 | Milestone / Gate | Requirement Specification | Verification Evidence | DoD Status |
 | :--- | :--- | :--- | :---: |
@@ -35,18 +31,12 @@ Reviewers, developers, and governance authorities consume deterministic reviews 
 | **3. 50-Run SHA-256 Hash Parity** | 50 consecutive runs must produce identical SHA-256 state hashes. | [`review_packets/Evidence/state_hashes_50_runs.json`](Evidence/state_hashes_50_runs.json), [`evidence/determinism_50_run_proof.log`](../evidence/determinism_50_run_proof.log) | **VERIFIED PASS (100% Parity)** |
 | **4. Zero Unhandled 500 Exceptions** | Complete error boundary coverage returning structured `ErrorEnvelope` across malformed and adversarial payloads. | [`main.py`](../main.py), [`tests/test_evaluation_negative.py`](../tests/test_evaluation_negative.py) | **VERIFIED PASS** |
 | **5. Prohibition of Forbidden Patterns** | Automated detection and rejection of `workflow_execution_engine` and `direct_masterdb_schema_mutation`. | `GCShaktiPolicyAuthority.audit_submission()` | **VERIFIED PASS** |
-<<<<<<< HEAD
-| **6. Strict Version Pinning (==)** | Zero unpinned `>=` dependencies; all libraries strictly pinned with `==` matching PARIKSHAK PKB. | [`requirements.txt`](file:///c:/Users/PRITESH/Desktop/QCG/QCG_task1/requirements.txt) | **VERIFIED PASS** |
-| **7. 100% Test Pass Rate** | Zero failures across unit, integration, negative, and regression suites (`pytest -v`). | [`tests/`](file:///c:/Users/PRITESH/Desktop/QCG/QCG_task1/tests/) (22/22 Evaluation Tests Passing) | **VERIFIED PASS** |
-| **8. Zero-Context-Switch Assignment** | Single-click next task dispatch delivering multi-phase canonical BHIV specifications. | [`review_packets/Evidence/niyantran_assignment_spec.json`](file:///c:/Users/PRITESH/Desktop/QCG/QCG_task1/review_packets/Evidence/niyantran_assignment_spec.json) | **VERIFIED PASS** |
-| **9. 1-Minute Cognition Layout** | High-density operational cognition layouts for Desktop, Tablet, and Mobile. | [`review_packets/Runtime_Screenshots/`](file:///c:/Users/PRITESH/Desktop/QCG/QCG_task1/review_packets/Runtime_Screenshots/) | **VERIFIED PASS** |
-| **10. ICR Integration Alignment (EXT-QCG-01)** | Bearer execution-token auth, `/qcg/telemetry/*` & `/qcg/verify` routes, truthful simulator metadata. | [`docs/ICR_INTEGRATION_CONTRACT_EXT_QCG_01.md`](file:///c:/Users/PRITESH/Desktop/QCG/QCG_task1/docs/ICR_INTEGRATION_CONTRACT_EXT_QCG_01.md), [`tests/test_icr_integration_alignment.py`](file:///c:/Users/PRITESH/Desktop/QCG/QCG_task1/tests/test_icr_integration_alignment.py) | **VERIFIED PASS (13/13)** |
-=======
 | **6. Strict Version Pinning (==)** | Zero unpinned `>=` dependencies; all libraries strictly pinned with `==` matching PARIKSHAK PKB. | [`requirements.txt`](../requirements.txt) | **VERIFIED PASS** |
 | **7. 100% Test Pass Rate** | Zero failures across unit, integration, negative, and regression suites (`pytest -v`). | [`tests/`](../tests/) (22/22 Evaluation Tests Passing) | **VERIFIED PASS** |
 | **8. Zero-Context-Switch Assignment** | Single-click next task dispatch delivering multi-phase canonical BHIV specifications. | [`review_packets/Evidence/niyantran_assignment_spec.json`](Evidence/niyantran_assignment_spec.json) | **VERIFIED PASS** |
 | **9. 1-Minute Cognition Layout** | High-density operational cognition layouts for Desktop, Tablet, and Mobile. | [`review_packets/Runtime_Screenshots/`](Runtime_Screenshots/) | **VERIFIED PASS** |
-| **10. Governed Review Packet** | Consolidated proofs, self-audit scores, runtime logs, and evidence committed. | This document (`review_packets/REVIEW_PACKET.md`) | **VERIFIED PASS** |
+| **10. ICR Integration Alignment (EXT-QCG-01)** | Bearer execution-token auth, `/qcg/telemetry/*` & `/qcg/verify` routes, truthful simulator metadata. | [`docs/ICR_INTEGRATION_CONTRACT_EXT_QCG_01.md`](../docs/ICR_INTEGRATION_CONTRACT_EXT_QCG_01.md), [`tests/test_icr_integration_alignment.py`](../tests/test_icr_integration_alignment.py) | **VERIFIED PASS (13/13)** |
+| **11. Governed Review Packet** | Consolidated proofs, self-audit scores, runtime logs, and evidence committed. | This document (`review_packets/REVIEW_PACKET.md`) | **VERIFIED PASS** |
 
 ### 📋 Definition of Done: BHQ-INFRA-001 (Programme Baseline)
 
@@ -62,7 +52,6 @@ Reviewers, developers, and governance authorities consume deterministic reviews 
 | **8. Instrumentation & Hardware Dependencies Mapped** | Friis cascade, White Rabbit sync, and dependency hierarchy in [`REQUIREMENTS.md`](../REQUIREMENTS.md). | **COMPLETE** |
 | **9. Review Packet with Logs & Links** | Consolidated evidence index, test output, and reproduction runbook in this document. | **COMPLETE** |
 | **10. Next Three Tasks with Named Owners** | Task 2, Task 3, Task 4 specified with owners and measurable criteria in Section 4. | **COMPLETE** |
->>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
 
 ---
 
@@ -181,8 +170,6 @@ tests/test_evaluation_determinism.py::TestEvaluationDeterminism::test_fifty_cons
 | `numpy` | `==` | `1.24.4` | **COMPLIANT** |
 
 **Audit Result**: **100% Strict `==` Pinning Enforced. Zero `>=` Found.**
-<<<<<<< HEAD
-=======
 
 ---
 
@@ -201,7 +188,6 @@ tests/test_evaluation_determinism.py::TestEvaluationDeterminism::test_fifty_cons
   3. *Scientific Discipline:* Explicitly upheld Rule 1 (*simulation is not validation*) and Rule 3 (*biological signaling is not quantum computation*).
   4. *Automated Testing:* Pytest suite passes 6/6 tests in $0.23\,\text{s}$.
 * **Candidate Task Verdict:** **PASS (RECOMMENDED FOR ADVANCED ASSIGNMENT IN TASK 2)**.
->>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
 
 ---
 
@@ -276,22 +262,18 @@ c:\Users\PRITESH\Desktop\QCG\QCG_task1\
 
 ---
 
-<<<<<<< HEAD
 ## 9. 🔗 ICR Cross-Repository Alignment (`EXT-QCG-01`)
 
 1. **SDK-to-ICR Bearer Authentication (Option A)**:
-   - [`SDKAuthenticator`](file:///c:/Users/PRITESH/Desktop/QCG/QCG_task1/sdk_auth.py) and [`PlatformCapabilitySDK`](file:///c:/Users/PRITESH/Desktop/QCG/QCG_task1/platform_capability_sdk.py) attach `Authorization: Bearer <token>` from explicit constructor/call parameters or `INSIGHT_EXECUTION_TOKEN` while preserving `X-Service-*` asymmetric headers.
+   - [`SDKAuthenticator`](../sdk_auth.py) and [`PlatformCapabilitySDK`](../platform_capability_sdk.py) attach `Authorization: Bearer <token>` from explicit constructor/call parameters or `INSIGHT_EXECUTION_TOKEN` while preserving `X-Service-*` asymmetric headers.
 2. **Canonical QCG Telemetry & Verification Routes**:
-   - [`web_server.py`](file:///c:/Users/PRITESH/Desktop/QCG/QCG_task1/web_server.py) and [`render_app.py`](file:///c:/Users/PRITESH/Desktop/QCG/QCG_task1/render_app.py) expose `/qcg/verify`, `/qcg/telemetry/execution`, `/qcg/telemetry/contract_lineage`, and `/qcg/telemetry/adapter_trace` (plus unprefixed aliases), backed by `TraceStore`.
+   - [`web_server.py`](../web_server.py) and [`render_app.py`](../render_app.py) expose `/qcg/verify`, `/qcg/telemetry/execution`, `/qcg/telemetry/contract_lineage`, and `/qcg/telemetry/adapter_trace` (plus unprefixed aliases), backed by `TraceStore`.
 3. **Truthful Quantum Hardware Metadata**:
-   - [`IBMQMockHardwareAdapter`](file:///c:/Users/PRITESH/Desktop/QCG/QCG_task1/ibmq_hardware_adapter.py) reports `provider_type="LOCAL_SIMULATOR"`, `hardware_access=False`, `simulated=True`, and `QUANTUM_LOCAL`, and [`HardwareAdapter.adapt()`](file:///c:/Users/PRITESH/Desktop/QCG/QCG_task1/adapters.py) preserves simulated classification instead of hardcoding `QUANTUM_LIVE`.
+   - [`IBMQMockHardwareAdapter`](../ibmq_hardware_adapter.py) reports `provider_type="LOCAL_SIMULATOR"`, `hardware_access=False`, `simulated=True`, and `QUANTUM_LOCAL`, and [`HardwareAdapter.adapt()`](../adapters.py) preserves simulated classification instead of hardcoding `QUANTUM_LIVE`.
 4. **Verification**: `tests/test_icr_integration_alignment.py` (13/13) + `test_sdk_capability.py` + `test_e2e_sdk_federation.py` + `test_evaluation_*` — **64/64 passed**.
 
 ---
 
-**Authority**: *PARIKSHAK Production Runtime Engine x NIYANTRAN Task Orchestration (PARIKSHAK)*  
-**Verification Sign-Off**: *APPROVED FOR PRODUCTION RELEASE — ZERO DEFECTS DETECTED*
-=======
 **Authority**: *PARIKSHAK Production Runtime Engine x NIYANTRAN Task Orchestration (PARIKSHAK)*  
 **Verification Sign-Off**: *APPROVED FOR PRODUCTION RELEASE — ZERO DEFECTS DETECTED*
 
@@ -480,4 +462,3 @@ Per governing standard, zero mocked success is presented as live hardware execut
    - Stable commit SHA: `739e04a`
    - Previous milestone SHA: `fcfcc36`
    - Rollback command: `git checkout 739e04a`
->>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
