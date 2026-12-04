@@ -231,6 +231,7 @@ class TANTRAIntegrationHarness:
                 "status": "FALLBACK",
                 "reason": str(e),
                 "live": False,
+                
             }
 
     def _sanitize_trace_id(self, trace_id: str) -> str:
@@ -244,11 +245,41 @@ class TANTRAIntegrationHarness:
         return trace_id.strip() or "unknown"
 
     def _validate_payload_bounds(self, payload: Dict[str, Any]) -> bool:
-        """Check payload doesn't exceed configured key count limits."""
-        if not isinstance(payload, dict):
+        """Check payload bounds: key count limits and local simulator qubit limits."""
+        if not payload or not isinstance(payload, dict):
             return False
         if len(payload) > config.INPUT_PAYLOAD_MAX_KEYS:
             return False
+
+        # Quantum constraint: Validate qubit / variable counts in nested payload structures (Max 29 qubits)
+        inner_payload = payload.get("payload", {})
+        if isinstance(inner_payload, dict):
+            candidates = []
+            for key in ("qubits", "qubits_required"):
+                if key in inner_payload and inner_payload[key] is not None:
+                    candidates.append((key, inner_payload[key]))
+
+            workload_spec = inner_payload.get("workload_spec")
+            if isinstance(workload_spec, dict):
+                for key in ("qubits", "qubits_required"):
+                    if key in workload_spec and workload_spec[key] is not None:
+                        candidates.append((f"workload_spec.{key}", workload_spec[key]))
+                formulation = workload_spec.get("formulation")
+                if isinstance(formulation, dict) and "num_variables" in formulation and formulation["num_variables"] is not None:
+                    candidates.append(("workload_spec.formulation.num_variables", formulation["num_variables"]))
+
+            for field_name, val in candidates:
+                if isinstance(val, bool) or not isinstance(val, int):
+                    logger.error("Rejecting contract: Invalid type for %s (%r)", field_name, val)
+                    return False
+                if val <= 0 or val > 29:
+                    logger.error(
+                        "Rejecting contract: %s=%d outside valid local AerSimulator range [1, 29]",
+                        field_name,
+                        val,
+                    )
+                    return False
+
         return True
 
     def process_incoming_contract(self, payload: Dict[str, Any], pub_key: str, auth_token: str = None) -> Tuple[bool, Dict[str, Any]]:
@@ -271,7 +302,7 @@ class TANTRAIntegrationHarness:
             return False, {
                 "trace_id": trace_id,
                 "flow_status": "HALTED",
-                "halt_reason": "INPUT_VALIDATION: Payload exceeds maximum key count",
+                "halt_reason": "INPUT_VALIDATION: Payload exceeds bounds (key limit or max 29 qubits)",
                 "stages": {}
             }
         
@@ -437,7 +468,12 @@ class TANTRAIntegrationHarness:
                 execution_root_hash=self.ledger.get_merkle_root(),
                 schema_version="1.0.0"
             )
-            self.ledger.append(record)
+            ledger_snapshot = self.ledger.append(record)
+            response["execution_id"] = record.execution_id
+            response["merkle_root"] = ledger_snapshot.merkle_root
+            response["sequence_length"] = ledger_snapshot.sequence_length
+            response["trace_continuity"]["execution_id"] = record.execution_id
+            response["trace_continuity"]["merkle_root"] = ledger_snapshot.merkle_root
 
             # 7. VAJRA External Trust Substrate Anchor
             stage_start = time.time()

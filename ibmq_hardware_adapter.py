@@ -1,19 +1,8 @@
 """ibmq_hardware_adapter.py — External Hardware & Qiskit Runtime Adapter
 
-<<<<<<< HEAD
-Provides a generic interface and concrete implementation for linking QCG to
-external quantum provider endpoints and simulated IBM Quantum topologies
-(currently backed locally by Qiskit AerSimulator).
-"""
-
-import logging
-from typing import Any, Dict
-import time
-from datetime import datetime, timezone
-=======
-Provides interfaces and concrete implementations for linking QCG to physical
+Provides interfaces and concrete implementations for linking QCG to external
 quantum provider endpoints, cloud hardware backends (IBM Quantum Runtime via SamplerV2),
-and high-fidelity local simulation fallbacks.
+and simulated IBM Quantum topologies (backed locally by Qiskit AerSimulator).
 """
 
 from __future__ import annotations
@@ -22,24 +11,17 @@ import json
 import logging
 import os
 import time
->>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from qiskit import QuantumCircuit
-<<<<<<< HEAD
-
-# Import standard QCG models
-from quantum_provider_registry import QuantumProviderRecord, ProviderStatus
-=======
 from qiskit_aer import AerSimulator
 from qiskit_aer.noise import NoiseModel
 
 # Import standard QCG models
 from execution_contract import ComputationExecutionContract, ProducerType
 from quantum_provider_registry import ProviderStatus, QuantumProviderRecord
->>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
 import config
 
 logger = logging.getLogger("qcg.hardware_adapter")
@@ -52,29 +34,20 @@ class ExternalHardwareAdapter:
         raise NotImplementedError
 
     def execute_circuit(self, circuit: QuantumCircuit, **kwargs) -> Dict[str, Any]:
-<<<<<<< HEAD
         """
         Executes a circuit on the provider backend and returns a raw result envelope.
         """
-=======
-        """Executes a circuit on the hardware backend and returns a raw result envelope."""
->>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
         raise NotImplementedError
 
 
 class IBMQMockHardwareAdapter(ExternalHardwareAdapter):
     """
-<<<<<<< HEAD
     External Adapter for simulated IBM Quantum Cloud device topologies.
 
     Truthfulness guarantee: executes locally via Qiskit ``AerSimulator()`` and
     explicitly declares ``provider_type="LOCAL_SIMULATOR"`` and
     ``hardware_access=False`` so simulated execution is never mistaken for
     physical quantum hardware.
-=======
-    Mock hardware adapter mimicking an IBM Quantum Heavy Hex device (e.g. 127Q).
-    Falls back to AerSimulator with basis-gate transpilation.
->>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
     """
 
     def __init__(self, backend_name: str = "ibm_brisbane_mock", qubits: int = 127):
@@ -115,7 +88,6 @@ class IBMQMockHardwareAdapter(ExternalHardwareAdapter):
         )
 
     def execute_circuit(self, circuit: QuantumCircuit, shots: int = config.SHOTS) -> Dict[str, Any]:
-<<<<<<< HEAD
         """
         Executes the circuit on the local Qiskit AerSimulator using a mock IBM
         topology, returning a truthfully tagged simulation envelope.
@@ -125,20 +97,12 @@ class IBMQMockHardwareAdapter(ExternalHardwareAdapter):
         )
 
         # Transpile to target basis gates
-=======
-        """Executes the circuit on the simulated physical hardware."""
-        logger.info(f"Executing circuit on {self.backend_name} ({shots} shots)")
-
->>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
         from qiskit import transpile
         transpiled_qc = transpile(circuit, basis_gates=self._device_topology["basis_gates"])
 
         start_time = time.time()
-<<<<<<< HEAD
-
         # Local simulation execution via AerSimulator (with BasicSimulator fallback)
         try:
-            from qiskit_aer import AerSimulator
             sim = AerSimulator()
             simulator_name = "qiskit_aer.AerSimulator"
             job = sim.run(transpiled_qc, shots=shots)
@@ -153,13 +117,6 @@ class IBMQMockHardwareAdapter(ExternalHardwareAdapter):
             job = sim.run(basic_qc, shots=shots)
             result = job.result()
             counts = result.get_counts(basic_qc)
-
-=======
-        sim = AerSimulator()
-        job = sim.run(transpiled_qc, shots=shots)
-        result = job.result()
-        counts = result.get_counts(transpiled_qc)
->>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
         duration = time.time() - start_time
 
         envelope = {
@@ -181,11 +138,7 @@ class IBMQMockHardwareAdapter(ExternalHardwareAdapter):
                 "simulator_backend": simulator_name,
                 "execution_timestamp": datetime.now(timezone.utc).isoformat(),
                 "duration_s": round(duration, 4),
-<<<<<<< HEAD
                 "calibration_information": "CAL-2026-10-09-MOCK-SIM",
-=======
-                "calibration_information": "CAL-2026-10-09-VALID",
->>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
                 "transpilation_output": "Optimized level 3",
             },
             "measured_distribution": counts,
@@ -195,11 +148,7 @@ class IBMQMockHardwareAdapter(ExternalHardwareAdapter):
             },
         }
 
-<<<<<<< HEAD
         logger.info(f"Simulated execution complete. Job ID: {envelope['job_id']}")
-=======
-        logger.info(f"Hardware execution complete. Job ID: {envelope['job_id']}")
->>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
         return envelope
 
 

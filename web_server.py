@@ -14,20 +14,12 @@ import json
 import logging
 import time
 import uuid
-<<<<<<< HEAD
 from typing import Dict, Any, List, Optional
 
 from fastapi import FastAPI, HTTPException, Request, Response, Header, Depends, Query
-from fastapi.responses import PlainTextResponse
-from pydantic import BaseModel, ConfigDict, Field
-=======
-from typing import Dict, Any, Optional, List
-
-from fastapi import FastAPI, HTTPException, Request, Response, Header, Depends
 from fastapi.responses import PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
->>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
+from pydantic import BaseModel, ConfigDict, Field
 
 from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from opentelemetry import trace
@@ -71,9 +63,6 @@ FastAPIInstrumentor.instrument_app(app)
 # BHIV Enterprise Core Router (SETU OS Architecture v6.0)
 app.include_router(enterprise_core_router)
 
-<<<<<<< HEAD
-# Global harness and trace store instances
-=======
 # Mount Studio Web UI
 _ui_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui")
 if os.path.exists(_ui_dir):
@@ -83,8 +72,7 @@ if os.path.exists(_ui_dir):
 async def root_redirect():
     return RedirectResponse(url="/studio/")
 
-# Global harness instance
->>>>>>> 8453cc008827af32ea9d668a67742276e39a5341
+# Global harness and trace store instances
 harness = TANTRAIntegrationHarness()
 trace_store = TraceStore()
 
@@ -167,21 +155,40 @@ async def get_metrics_json():
     """JSON metrics summary for dashboards."""
     return get_metrics().get_summary()
 
+def _get_gateway_signer():
+    """Return the persistent QCG gateway ECDSA P-256 signer (stable across restarts)."""
+    if not hasattr(app, "gateway_signer"):
+        from node_identity import NodeSigner
+        key_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".qcg_gateway_key.pem")
+        app.gateway_signer = NodeSigner("QCG-GATEWAY-CORE", "QUANTUM", key_path=key_path)
+    return app.gateway_signer
+
 @app.get("/capabilities", tags=["Capabilities"])
 async def get_capabilities():
-    """Get capability manifest and API contracts."""
-    return CapabilityDiscoveryInterface.discover_capabilities()
+    """Get capability manifest, active backend catalog, and public signing keys."""
+    caps = CapabilityDiscoveryInterface.discover_capabilities()
+    signer = _get_gateway_signer()
+
+    caps["security"] = {
+        "signature_scheme": "ECDSA_P256_SHA256",
+        "gateway_node_id": signer.node_id,
+        "public_key_hex": signer.public_key_hex,
+    }
+    caps["quantum_limits"] = {
+        "max_qubits_local_simulator": 29,
+        "max_shots": 100000,
+        "supported_algorithms": ["QAOA", "VQE", "Q_ROUTING", "SUPERDENSE"],
+        "physical_qpu_status": "BLOCKED_MQR_01",
+    }
+    return caps
 
 @app.post("/verify", tags=["Integration"])
 @app.post("/qcg/verify", tags=["Integration"])
-async def verify_contract(payload: VerifyRequest):
+async def verify_contract(payload: VerifyRequest, authorization: Optional[str] = Header(None)):
     """
     Synchronous end-to-end integration flow verification.
-    Primary ingestion pipeline for BHIV contracts from Pravah/NICAI/ICR.
+    Primary ingestion pipeline for BHIV contracts from BIQOS/Pravah/NICAI/ICR.
     """
-    import uuid
-    from datetime import datetime, timezone
-
     # Unpack SDK wrapper if present
     invocation_id = payload.invocation_id
     if payload.payload is not None:
@@ -190,36 +197,45 @@ async def verify_contract(payload: VerifyRequest):
     else:
         contract_raw = payload.contract or {}
         pub_key_raw = payload.producer_public_key or ""
-        
-    log.info(f"Received verification payload for invocation {invocation_id}")
 
-    # Adapt raw Pritesh payload into QCG ComputationExecutionContract
-    if "producer_type" not in contract_raw:
+    log.info(
+        f"Received verification payload for invocation {invocation_id} "
+        f"(auth_present={bool(authorization)})"
+    )
+
+    # Adapt raw untyped payload OR unsigned BIQOS bridge envelope (with Bearer auth) into signed ComputationExecutionContract
+    is_proxy_signed = False
+    has_bearer = bool(authorization and authorization.startswith("Bearer "))
+    is_unsigned_biqos_bridge = (
+        "producer_type" in contract_raw
+        and not contract_raw.get("producer_signature")
+        and not contract_raw.get("contract_signature")
+        and has_bearer
+    )
+    if "producer_type" not in contract_raw or is_unsigned_biqos_bridge:
         from execution_contract import ComputationExecutionContract
-        from node_identity import NodeSigner
         from provenance import sign_contract
-        import uuid
-        from datetime import datetime, timezone
 
-        if not hasattr(app, "proxy_signer"):
-            app.proxy_signer = NodeSigner("PRITESH_QUANTUM", "QUANTUM")
-
+        signer = _get_gateway_signer()
+        is_proxy_signed = True
+        preserved_trace_id = contract_raw.get("trace_id") or str(uuid.uuid4())
+        inner_payload = contract_raw.get("payload", contract_raw) if is_unsigned_biqos_bridge else contract_raw
         c = ComputationExecutionContract(
-            producer_type="QUANTUM",
-            producer_id="PRITESH_QUANTUM",
-            payload=contract_raw,
-            confidence=0.99,
-            trace_id=str(uuid.uuid4()),
-            contract_version="2.0.0",
+            producer_type=contract_raw.get("producer_type", "QUANTUM"),
+            producer_id=signer.node_id,
+            payload=inner_payload,
+            confidence=float(contract_raw.get("confidence", 0.99)),
+            trace_id=preserved_trace_id,
+            contract_version=str(contract_raw.get("contract_version", "2.0.0")),
+            execution_constraints=contract_raw.get("execution_constraints", {}) or {},
+            execution_classification="QUANTUM_LOCAL",
             timestamp=datetime.now(timezone.utc).isoformat()
         )
-        
-        # Create a proxy identity for Pritesh to sign the contract (use global proxy to prevent ECDSA mis-matches across requests)
-        signed_c = sign_contract(c, app.proxy_signer)
+
+        # Sign via persistent gateway signer so /capabilities public_key_hex matches
+        signed_c = sign_contract(c, signer)
         contract_dict = signed_c.to_dict()
-        
-        # Override the dummy "YOUR_KEY" with the actual generated public key for verification
-        pub_key_to_use = app.proxy_signer.identity.public_key
+        pub_key_to_use = signer.public_key_hex
     else:
         contract_dict = contract_raw
         pub_key_to_use = pub_key_raw
@@ -256,6 +272,25 @@ async def verify_contract(payload: VerifyRequest):
         )
     except Exception as trace_exc:
         log.warning(f"Non-fatal telemetry recording error in /verify: {trace_exc}")
+
+    # Enrich result with atomic Merkle Evidence Snapshot, top-level runtime_hash, ID continuity, and truthful classification
+    if isinstance(result, dict):
+        if "runtime_hash" not in result:
+            tc_hash = result.get("trace_continuity", {}).get("runtime_hash")
+            if tc_hash:
+                result["runtime_hash"] = tc_hash
+        if "merkle_root" not in result:
+            snapshot = harness.ledger.get_snapshot()
+            result["merkle_root"] = snapshot.merkle_root
+            result["sequence_length"] = snapshot.sequence_length
+        if invocation_id:
+            result["invocation_id"] = invocation_id
+        result["auth_context"] = {
+            "proxy_signed": is_proxy_signed,
+            "authorization_present": bool(authorization),
+        }
+        result["execution_classification"] = "QUANTUM_LOCAL"
+        result["backend_utilized"] = "AerSimulator(qiskit_aer)"
 
     return result
 
