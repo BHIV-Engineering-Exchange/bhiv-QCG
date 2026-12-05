@@ -274,6 +274,65 @@
             </div>
         </section>
 
+        <!-- ROW 3: Q-SUTRA PQC SOFTWARE CRYPTOGRAPHY & VAJRA EVIDENCE (Separate from QPU/Aer) -->
+        <section class="lg:col-span-12 bg-cardbg rounded-xl border border-bordercol p-5 shadow-lg">
+            <div class="flex flex-wrap items-center justify-between pb-3 mb-4 border-b border-bordercol gap-3">
+                <div>
+                    <h2 class="text-xs font-bold uppercase tracking-wider text-amber-300 flex items-center gap-2">
+                        <span>🔐</span> 4. Post-Quantum Cryptography (ICR Service) &amp; VAJRA Envelope
+                    </h2>
+                    <p class="text-[11px] text-slate-400 mt-0.5">
+                        Domain: <strong class="text-amber-300 font-mono">SOFTWARE_CRYPTOGRAPHY</strong> &mdash;
+                        Strictly separate from Aer Simulation &amp; IBM Quantum Hardware (<code class="text-slate-300">qpu_dependency: false</code>)
+                    </p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <span id="pqc-health-badge" class="px-2 py-0.5 rounded text-[10px] font-mono bg-slate-800 text-slate-300 border border-slate-700">ICR PQC: CHECKING...</span>
+                    <button id="pqc-export-btn" class="hidden px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-200 transition">💾 Export PQC Evidence</button>
+                </div>
+            </div>
+
+            <div id="pqc-algo-status" class="flex flex-wrap gap-1.5 mb-4"></div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                <div class="lg:col-span-4 space-y-3">
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-300 mb-1" for="pqc-profile-select">Signature / Migration Profile</label>
+                        <select id="pqc-profile-select" class="w-full bg-darkbg border border-bordercol rounded-lg px-3 py-2 text-xs text-white font-mono focus:outline-none focus:border-amber-500">
+                            <option value="PQC-ML-DSA-65">PQC-ML-DSA-65 (NIST FIPS 204 — POST_QUANTUM)</option>
+                            <option value="HYBRID-ECDSA-P256-ML-DSA-65">HYBRID-ECDSA-P256-ML-DSA-65 (Experimental Composite)</option>
+                            <option value="CLASSICAL-ECDSA-P256">CLASSICAL-ECDSA-P256 (Policy Downgrade Test — Blocked)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-300 mb-1" for="pqc-payload-input">Canonical Payload (JSON or Text)</label>
+                        <textarea id="pqc-payload-input" rows="3" class="w-full bg-darkbg border border-bordercol rounded-lg p-2.5 text-xs font-mono text-amber-200 focus:outline-none focus:border-amber-500">{"operation":"q-sutra-pqc-vertical-slice","source":"QCG-STUDIO"}</textarea>
+                    </div>
+                    <div class="flex flex-col gap-2">
+                        <button id="pqc-run-btn" class="w-full py-2.5 px-3 rounded-lg bg-amber-600 hover:bg-amber-500 text-white font-bold text-xs tracking-wider uppercase transition shadow flex items-center justify-center gap-2">
+                            <span>🛡️</span> Run ML-KEM-768 + ML-DSA + VAJRA Flow
+                        </button>
+                        <div class="grid grid-cols-2 gap-2">
+                            <button id="pqc-tamper-btn" disabled class="py-1.5 px-2 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 border border-slate-700 text-[11px] font-mono text-rose-300 transition">Test Tamper Reject</button>
+                            <button id="pqc-downgrade-btn" class="py-1.5 px-2 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-mono text-amber-300 transition">Test Downgrade Reject</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="lg:col-span-8">
+                    <div id="pqc-summary-cards" class="hidden grid grid-cols-2 sm:grid-cols-3 gap-2 mb-3 text-[11px] font-mono">
+                        <div class="p-2 rounded bg-darkbg border border-bordercol/70"><div class="text-[9px] text-slate-500">EXECUTION DOMAIN</div><div id="pqc-res-domain" class="text-amber-300 font-bold truncate">—</div></div>
+                        <div class="p-2 rounded bg-darkbg border border-bordercol/70"><div class="text-[9px] text-slate-500">QUANTUM HARDWARE</div><div id="pqc-res-qpu" class="text-slate-300 font-bold truncate">—</div></div>
+                        <div class="p-2 rounded bg-darkbg border border-bordercol/70"><div class="text-[9px] text-slate-500">ML-KEM-768</div><div id="pqc-res-kem" class="text-emerald-300 font-bold truncate">—</div></div>
+                        <div class="p-2 rounded bg-darkbg border border-bordercol/70 sm:col-span-2"><div class="text-[9px] text-slate-500">SIGNATURE PROFILE</div><div id="pqc-res-sig" class="text-cyan-300 font-bold truncate">—</div></div>
+                        <div class="p-2 rounded bg-darkbg border border-bordercol/70"><div class="text-[9px] text-slate-500">VAJRA ANCHOR</div><div id="pqc-res-vajra" class="text-indigo-300 font-bold truncate">—</div></div>
+                    </div>
+                    <div id="pqc-status-msg" class="hidden"></div>
+                    <pre id="pqc-output-json" class="hidden mt-3 max-h-56 overflow-auto bg-darkbg p-3 rounded-lg border border-bordercol text-[10px] font-mono text-emerald-300 whitespace-pre-wrap"></pre>
+                </div>
+            </div>
+        </section>
+
     </main>
 
     <!-- Certificate Inspection Modal -->
@@ -301,6 +360,7 @@
     <script src="/studio/js/api.js"></script>
     <script src="/studio/js/rahil_builder.js"></script>
     <script src="/studio/js/gauri_results.js"></script>
+    <script src="/studio/js/pqc_panel.js"></script>
     <script src="/studio/js/app.js"></script>
 </body>
 </html>

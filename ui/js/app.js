@@ -10,6 +10,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     // 1. Initialize Sub-modules
     if (window.RahilBuilder) window.RahilBuilder.init();
     if (window.GauriResults) window.GauriResults.init();
+    if (window.PQCPanel) window.PQCPanel.init();
 
     // 2. Bind Dispatch Handler
     const dispatchBtn = document.getElementById("dispatch-btn");

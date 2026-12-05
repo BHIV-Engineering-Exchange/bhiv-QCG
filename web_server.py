@@ -1159,6 +1159,282 @@ async def get_quantum_job_status(job_id: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 
+# ===========================================================================
+# Q-SUTRA PQC Service Integration Routes (ICR <-> QCG <-> VAJRA)
+# ===========================================================================
+
+_pqc_client = None
+
+
+def _get_pqc_client():
+    global _pqc_client
+    if _pqc_client is None:
+        from pqc_client import ICRPQCClient
+        _pqc_client = ICRPQCClient()
+    return _pqc_client
+
+
+class PQCKeyGenRequest(BaseModel):
+    profile_id: str = "PQC-ML-DSA-65"
+    profile_version: Optional[str] = None
+    minimum_classification: str = "POST_QUANTUM"
+
+
+class PQCKemEncapRequest(BaseModel):
+    recipient_key_id: Optional[str] = None
+    recipient_public_key_b64: Optional[str] = None
+    profile_id: str = "PQC-ML-KEM-768"
+    profile_version: Optional[str] = None
+    minimum_classification: str = "POST_QUANTUM"
+    trace_id: Optional[str] = None
+
+
+class PQCKemDecapRequest(BaseModel):
+    key_id: str
+    ciphertext_b64: str
+    profile_id: str = "PQC-ML-KEM-768"
+    profile_version: Optional[str] = None
+    minimum_classification: str = "POST_QUANTUM"
+    trace_id: Optional[str] = None
+
+
+class PQCKemConfirmRequest(BaseModel):
+    session_id: str
+    context: str
+    expected_mac_hex: Optional[str] = None
+    trace_id: Optional[str] = None
+
+
+class PQCSignProxyRequest(BaseModel):
+    key_id: str
+    payload: Any
+    profile_id: Optional[str] = None
+    profile_version: Optional[str] = None
+    minimum_classification: str = "HYBRID"
+    trace_id: Optional[str] = None
+
+
+class PQCVerifyProxyRequest(BaseModel):
+    payload: Any
+    signature_b64: str
+    profile_id: str
+    profile_version: Optional[str] = None
+    public_key_b64: Optional[str] = None
+    key_id: Optional[str] = None
+    expected_digest: Optional[str] = None
+    minimum_classification: str = "HYBRID"
+    allow_historical_classical_verify: bool = False
+    trace_id: Optional[str] = None
+
+
+class PQCEnvelopeProxyRequest(BaseModel):
+    key_id: str
+    payload: Any
+    previous_evidence_hash: Optional[str] = None
+    prior_chain_hashes: Optional[List[str]] = None
+    profile_id: Optional[str] = None
+    minimum_classification: str = "HYBRID"
+    trace_id: Optional[str] = None
+
+
+class PQCWorkflowDemoRequest(BaseModel):
+    payload: Any = Field(default_factory=lambda: {"operation": "q-sutra-pqc-vertical-slice", "origin": "QCG-STUDIO"})
+    sign_profile_id: str = "PQC-ML-DSA-65"
+    minimum_classification: str = "HYBRID"
+    trace_id: Optional[str] = None
+
+
+@app.get("/pqc/health", tags=["PQC Service"])
+@app.get("/qcg/pqc/health", tags=["PQC Service"])
+async def pqc_health():
+    """Check ICR Post-Quantum Cryptography service health (SOFTWARE_CRYPTOGRAPHY)."""
+    from pqc_client import ICRPQCError
+    try:
+        res = _get_pqc_client().health()
+        res["qcg_bridge"] = "CONNECTED"
+        res["qpu_dependency"] = False
+        return res
+    except ICRPQCError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@app.get("/pqc/capabilities", tags=["PQC Service"])
+@app.get("/qcg/pqc/capabilities", tags=["PQC Service"])
+async def pqc_capabilities():
+    """Retrieve supported PQC algorithms and versioned profiles from ICR."""
+    from pqc_client import ICRPQCError
+    try:
+        return _get_pqc_client().capabilities()
+    except ICRPQCError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@app.post("/pqc/keys/generate", tags=["PQC Service"])
+@app.post("/qcg/pqc/keys/generate", tags=["PQC Service"])
+async def pqc_generate_key(req: PQCKeyGenRequest):
+    from pqc_client import ICRPQCError
+    try:
+        return _get_pqc_client().generate_key(
+            profile_id=req.profile_id,
+            profile_version=req.profile_version,
+            minimum_classification=req.minimum_classification,
+        )
+    except ICRPQCError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@app.post("/pqc/kem/encapsulate", tags=["PQC Service"])
+@app.post("/qcg/pqc/kem/encapsulate", tags=["PQC Service"])
+async def pqc_kem_encapsulate(req: PQCKemEncapRequest):
+    from pqc_client import ICRPQCError
+    try:
+        return _get_pqc_client().kem_encapsulate(
+            recipient_key_id=req.recipient_key_id,
+            recipient_public_key_b64=req.recipient_public_key_b64,
+            profile_id=req.profile_id,
+            profile_version=req.profile_version,
+            minimum_classification=req.minimum_classification,
+            trace_id=req.trace_id,
+        )
+    except ICRPQCError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@app.post("/pqc/kem/decapsulate", tags=["PQC Service"])
+@app.post("/qcg/pqc/kem/decapsulate", tags=["PQC Service"])
+async def pqc_kem_decapsulate(req: PQCKemDecapRequest):
+    from pqc_client import ICRPQCError
+    try:
+        return _get_pqc_client().kem_decapsulate(
+            key_id=req.key_id,
+            ciphertext_b64=req.ciphertext_b64,
+            profile_id=req.profile_id,
+            profile_version=req.profile_version,
+            minimum_classification=req.minimum_classification,
+            trace_id=req.trace_id,
+        )
+    except ICRPQCError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@app.post("/pqc/kem/confirm", tags=["PQC Service"])
+@app.post("/qcg/pqc/kem/confirm", tags=["PQC Service"])
+async def pqc_kem_confirm(req: PQCKemConfirmRequest):
+    from pqc_client import ICRPQCError
+    try:
+        return _get_pqc_client().kem_confirm(
+            session_id=req.session_id,
+            context=req.context,
+            expected_mac_hex=req.expected_mac_hex,
+            trace_id=req.trace_id,
+        )
+    except ICRPQCError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@app.post("/pqc/sign", tags=["PQC Service"])
+@app.post("/qcg/pqc/sign", tags=["PQC Service"])
+async def pqc_sign(req: PQCSignProxyRequest):
+    from pqc_client import ICRPQCError
+    try:
+        return _get_pqc_client().sign(
+            key_id=req.key_id,
+            payload=req.payload,
+            profile_id=req.profile_id,
+            profile_version=req.profile_version,
+            minimum_classification=req.minimum_classification,
+            trace_id=req.trace_id,
+        )
+    except ICRPQCError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@app.post("/pqc/verify", tags=["PQC Service"])
+@app.post("/qcg/pqc/verify", tags=["PQC Service"])
+async def pqc_verify(req: PQCVerifyProxyRequest):
+    from pqc_client import ICRPQCError
+    try:
+        return _get_pqc_client().verify(
+            payload=req.payload,
+            signature_b64=req.signature_b64,
+            profile_id=req.profile_id,
+            profile_version=req.profile_version,
+            public_key_b64=req.public_key_b64,
+            key_id=req.key_id,
+            expected_digest=req.expected_digest,
+            minimum_classification=req.minimum_classification,
+            allow_historical_classical_verify=req.allow_historical_classical_verify,
+            trace_id=req.trace_id,
+        )
+    except ICRPQCError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+def _anchor_pqc_envelope_to_vajra(envelope: Dict[str, Any]) -> Dict[str, Any]:
+    """Forward VAJRAPQCEvidenceEnvelope metadata to external VAJRA when configured."""
+    from pqc_client import ICRPQCClient
+    if harness.vajra_client is None or not getattr(qcg_config, "VAJRA_ENABLED", True):
+        return {"status": "SKIPPED", "reason": "VAJRA client disabled", "live": False}
+    req_body = ICRPQCClient.build_vajra_provenance_request(envelope)
+    prov = harness.vajra_client.record_provenance(req_body)
+    return {
+        "status": prov.status,
+        "authenticated": prov.authenticated,
+        "http_status": prov.http_status,
+        "error": prov.error,
+        "live": prov.status == "RECORDED",
+    }
+
+
+@app.post("/pqc/evidence/envelope", tags=["PQC Service"])
+@app.post("/qcg/pqc/evidence/envelope", tags=["PQC Service"])
+async def pqc_evidence_envelope(req: PQCEnvelopeProxyRequest):
+    from pqc_client import ICRPQCError
+    orch = _get_orchestrator()
+    ledger = orch.get_evidence_ledger()
+    prev_hash = req.previous_evidence_hash or ledger._current_head
+    prior_hashes = req.prior_chain_hashes if req.prior_chain_hashes is not None else list(ledger._evidence_hashes)
+    try:
+        envelope = _get_pqc_client().evidence_envelope(
+            key_id=req.key_id,
+            payload=req.payload,
+            previous_evidence_hash=prev_hash,
+            prior_chain_hashes=prior_hashes,
+            profile_id=req.profile_id,
+            minimum_classification=req.minimum_classification,
+            trace_id=req.trace_id,
+        )
+        envelope["vajra_anchor"] = _anchor_pqc_envelope_to_vajra(envelope)
+        return envelope
+    except ICRPQCError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@app.post("/pqc/workflow/demo", tags=["PQC Service"])
+@app.post("/qcg/pqc/workflow/demo", tags=["PQC Service"])
+async def pqc_workflow_demo(req: PQCWorkflowDemoRequest):
+    """
+    Execute the end-to-end QCG -> ICR PQC (ML-KEM-768 + ML-DSA-65/Hybrid) ->
+    VAJRA Evidence Envelope vertical slice.
+    """
+    from pqc_client import ICRPQCError
+    orch = _get_orchestrator()
+    ledger = orch.get_evidence_ledger()
+    try:
+        res = _get_pqc_client().run_vertical_slice(
+            payload=req.payload,
+            sign_profile_id=req.sign_profile_id,
+            minimum_classification=req.minimum_classification,
+            previous_evidence_hash=ledger._current_head,
+            prior_chain_hashes=list(ledger._evidence_hashes),
+            trace_id=req.trace_id,
+        )
+        res["vajra_anchor"] = _anchor_pqc_envelope_to_vajra(res["vajra_envelope"])
+        return res
+    except ICRPQCError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
 if __name__ == "__main__":
     import uvicorn
     logging.info("Starting FastAPI Operational Readiness API on port 8080...")

@@ -4,3 +4,4 @@ __pycache__/
 .env
 .pytest_cache/
 .qcg_gateway_key.pem
+.qcg_pqc_key.pem

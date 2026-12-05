@@ -1,0 +1,503 @@
+"""
+pqc_client.py — Live Client for Insight Constitutional Runtime (ICR) PQC Service
+
+Connects QCG (Quantum Communication Gateway) to the BHIV Q-SUTRA Post-Quantum
+Cryptography service hosted on Insight-Constitutional-Runtime (ICR):
+  - GET  /api/v1/pqc/health
+  - GET  /api/v1/pqc/capabilities
+  - POST /api/v1/pqc/keys/generate
+  - POST /api/v1/pqc/kem/encapsulate
+  - POST /api/v1/pqc/kem/decapsulate
+  - POST /api/v1/pqc/kem/confirm
+  - POST /api/v1/pqc/sign
+  - POST /api/v1/pqc/verify
+  - POST /api/v1/pqc/evidence/envelope
+
+Authentication:
+  Uses SDKAuthenticator (Mode B asymmetric X-Service-* headers + Mode A
+  Authorization: Bearer <INSIGHT_EXECUTION_TOKEN> when configured).
+
+Security & Governance Invariants:
+  - Execution domain is strictly SOFTWARE_CRYPTOGRAPHY (qpu_dependency=False).
+  - Never falls back silently to classical crypto on error or downgrade rejection.
+  - Private keys and shared secrets remain server-side on ICR and are never stored
+    or logged by QCG.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+import config
+from node_identity import NodeSigner
+from quantum_trust_provider import TRUST_CLASSICAL, KeyPairResult
+from sdk_auth import SDKAuthenticator
+
+logger = logging.getLogger("qcg.pqc_client")
+
+
+class ICRPQCError(Exception):
+    """Fail-closed exception carrying upstream HTTP status and structured detail."""
+
+    def __init__(self, status_code: int, detail: Any):
+        self.status_code = status_code
+        self.detail = detail
+        msg = detail.get("message") if isinstance(detail, dict) else str(detail)
+        super().__init__(f"ICR PQC Error ({status_code}): {msg}")
+
+
+class ICRPQCClient:
+    """HTTP client for the Insight-Constitutional-Runtime PQC endpoints."""
+
+    def __init__(
+        self,
+        base_url: Optional[str] = None,
+        timeout: Optional[int] = None,
+        service_id: Optional[str] = None,
+        execution_token: Optional[str] = None,
+        key_path: Optional[str] = None,
+    ):
+        resolved_url = base_url or getattr(
+            config, "ICR_PQC_API_URL", "https://insight-constitutional-runtime.onrender.com"
+        )
+        self.base_url = resolved_url.rstrip("/")
+        self.timeout = timeout if timeout is not None else getattr(config, "ICR_PQC_TIMEOUT_SECONDS", 25)
+
+        resolved_key_path = key_path or os.path.join(
+            os.path.dirname(os.path.abspath(__file__)), ".qcg_pqc_key.pem"
+        )
+        signer = NodeSigner("QCG-SUTRA-INIT", "QUANTUM", key_path=resolved_key_path)
+        pub_bytes = bytes.fromhex(signer.public_key_hex)
+        if service_id:
+            resolved_service_id = service_id
+        else:
+            fp = hashlib.sha256(pub_bytes).hexdigest()[:8]
+            resolved_service_id = f"QCG-SUTRA-{fp}"
+
+        self.service_id = resolved_service_id
+        self.authenticator = SDKAuthenticator(
+            service_id=resolved_service_id,
+            execution_token=execution_token,
+        )
+        self.authenticator._keypair = KeyPairResult(
+            public_key=pub_bytes,
+            private_key_handle=signer._private_key,
+            algorithm="ECDSA-P256",
+            trust_level=TRUST_CLASSICAL,
+        )
+        self.audit_log: List[Dict[str, Any]] = []
+
+    def _request(
+        self,
+        method: str,
+        endpoint: str,
+        body: Optional[Dict[str, Any]] = None,
+        authenticated: bool = True,
+    ) -> Dict[str, Any]:
+        """Execute HTTP call against ICR PQC service with fail-closed error handling."""
+        if not getattr(config, "ICR_PQC_ENABLED", True):
+            raise ICRPQCError(
+                503,
+                {
+                    "error_code": "PQC_PROVIDER_DISABLED",
+                    "message": "ICR PQC integration is disabled via QCG_ICR_PQC_ENABLED=false",
+                    "execution_domain": "SOFTWARE_CRYPTOGRAPHY",
+                },
+            )
+
+        url = f"{self.base_url}{endpoint}"
+        headers: Dict[str, str] = {"User-Agent": "BHIV-QCG-Studio/2.0.0"}
+        data_bytes: Optional[bytes] = None
+
+        if body is not None:
+            data_bytes = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+
+        if authenticated:
+            auth_payload = body if body is not None else {}
+            headers.update(self.authenticator.build_auth_headers(auth_payload))
+
+        req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method)
+        start = time.monotonic()
+
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                latency_ms = round((time.monotonic() - start) * 1000, 2)
+                raw = resp.read().decode("utf-8", errors="replace")
+                parsed = json.loads(raw) if raw else {}
+                self._record_audit(method, endpoint, resp.getcode(), latency_ms)
+                return parsed
+        except urllib.error.HTTPError as exc:
+            latency_ms = round((time.monotonic() - start) * 1000, 2)
+            raw = exc.read().decode("utf-8", errors="replace")
+            try:
+                err_body = json.loads(raw)
+                detail = err_body.get("detail", err_body) if isinstance(err_body, dict) else err_body
+            except json.JSONDecodeError:
+                detail = {"error_code": f"HTTP_{exc.code}", "message": raw or str(exc)}
+            self._record_audit(method, endpoint, exc.code, latency_ms, error=str(detail))
+            raise ICRPQCError(exc.code, detail)
+        except urllib.error.URLError as exc:
+            latency_ms = round((time.monotonic() - start) * 1000, 2)
+            detail = {
+                "error_code": "PQC_PROVIDER_UNAVAILABLE",
+                "message": f"Unable to reach ICR PQC service at {self.base_url}: {exc.reason}",
+                "execution_domain": "SOFTWARE_CRYPTOGRAPHY",
+            }
+            self._record_audit(method, endpoint, 503, latency_ms, error=detail["message"])
+            raise ICRPQCError(503, detail)
+        except TimeoutError as exc:
+            latency_ms = round((time.monotonic() - start) * 1000, 2)
+            detail = {
+                "error_code": "PQC_PROVIDER_TIMEOUT",
+                "message": f"ICR PQC service timed out after {self.timeout}s: {exc}",
+                "execution_domain": "SOFTWARE_CRYPTOGRAPHY",
+            }
+            self._record_audit(method, endpoint, 504, latency_ms, error=detail["message"])
+            raise ICRPQCError(504, detail)
+        except Exception as exc:
+            latency_ms = round((time.monotonic() - start) * 1000, 2)
+            detail = {
+                "error_code": "PQC_CLIENT_ERROR",
+                "message": f"Unexpected PQC client failure: {exc}",
+                "execution_domain": "SOFTWARE_CRYPTOGRAPHY",
+            }
+            self._record_audit(method, endpoint, 502, latency_ms, error=str(exc))
+            raise ICRPQCError(502, detail)
+
+    def _record_audit(
+        self,
+        method: str,
+        endpoint: str,
+        status_code: int,
+        latency_ms: float,
+        error: Optional[str] = None,
+    ) -> None:
+        self.audit_log.append(
+            {
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+                "method": method,
+                "endpoint": endpoint,
+                "status_code": status_code,
+                "latency_ms": latency_ms,
+                "error": error,
+            }
+        )
+        if len(self.audit_log) > 200:
+            self.audit_log = self.audit_log[-200:]
+
+    # ------------------------------------------------------------------
+    # Discovery & Health
+    # ------------------------------------------------------------------
+
+    def health(self) -> Dict[str, Any]:
+        return self._request("GET", "/api/v1/pqc/health", authenticated=False)
+
+    def capabilities(self) -> Dict[str, Any]:
+        return self._request("GET", "/api/v1/pqc/capabilities", authenticated=False)
+
+    # ------------------------------------------------------------------
+    # Key Management & ML-KEM-768
+    # ------------------------------------------------------------------
+
+    def generate_key(
+        self,
+        profile_id: str,
+        profile_version: Optional[str] = None,
+        minimum_classification: str = "POST_QUANTUM",
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {
+            "profile_id": profile_id,
+            "profile_version": profile_version,
+            "minimum_classification": minimum_classification,
+        }
+        return self._request("POST", "/api/v1/pqc/keys/generate", body=body, authenticated=True)
+
+    def kem_encapsulate(
+        self,
+        recipient_key_id: Optional[str] = None,
+        recipient_public_key_b64: Optional[str] = None,
+        profile_id: str = "PQC-ML-KEM-768",
+        profile_version: Optional[str] = None,
+        minimum_classification: str = "POST_QUANTUM",
+        trace_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {
+            "recipient_key_id": recipient_key_id,
+            "recipient_public_key_b64": recipient_public_key_b64,
+            "profile_id": profile_id,
+            "profile_version": profile_version,
+            "minimum_classification": minimum_classification,
+            "trace_id": trace_id,
+        }
+        return self._request("POST", "/api/v1/pqc/kem/encapsulate", body=body, authenticated=True)
+
+    def kem_decapsulate(
+        self,
+        key_id: str,
+        ciphertext_b64: str,
+        profile_id: str = "PQC-ML-KEM-768",
+        profile_version: Optional[str] = None,
+        minimum_classification: str = "POST_QUANTUM",
+        trace_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {
+            "key_id": key_id,
+            "ciphertext_b64": ciphertext_b64,
+            "profile_id": profile_id,
+            "profile_version": profile_version,
+            "minimum_classification": minimum_classification,
+            "trace_id": trace_id,
+        }
+        return self._request("POST", "/api/v1/pqc/kem/decapsulate", body=body, authenticated=True)
+
+    def kem_confirm(
+        self,
+        session_id: str,
+        context: str,
+        expected_mac_hex: Optional[str] = None,
+        trace_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {
+            "session_id": session_id,
+            "context": context,
+            "expected_mac_hex": expected_mac_hex,
+            "trace_id": trace_id,
+        }
+        return self._request("POST", "/api/v1/pqc/kem/confirm", body=body, authenticated=True)
+
+    # ------------------------------------------------------------------
+    # ML-DSA-65 / Hybrid / Historical ECDSA Sign & Verify
+    # ------------------------------------------------------------------
+
+    def sign(
+        self,
+        key_id: str,
+        payload: Any,
+        profile_id: Optional[str] = None,
+        profile_version: Optional[str] = None,
+        minimum_classification: str = "HYBRID",
+        trace_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {
+            "key_id": key_id,
+            "payload": payload,
+            "profile_id": profile_id,
+            "profile_version": profile_version,
+            "minimum_classification": minimum_classification,
+            "trace_id": trace_id,
+        }
+        return self._request("POST", "/api/v1/pqc/sign", body=body, authenticated=True)
+
+    def verify(
+        self,
+        payload: Any,
+        signature_b64: str,
+        profile_id: str,
+        profile_version: Optional[str] = None,
+        public_key_b64: Optional[str] = None,
+        key_id: Optional[str] = None,
+        expected_digest: Optional[str] = None,
+        minimum_classification: str = "HYBRID",
+        allow_historical_classical_verify: bool = False,
+        trace_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        body: Dict[str, Any] = {
+            "payload": payload,
+            "signature_b64": signature_b64,
+            "profile_id": profile_id,
+            "profile_version": profile_version,
+            "public_key_b64": public_key_b64,
+            "key_id": key_id,
+            "expected_digest": expected_digest,
+            "minimum_classification": minimum_classification,
+            "allow_historical_classical_verify": allow_historical_classical_verify,
+            "trace_id": trace_id,
+        }
+        return self._request("POST", "/api/v1/pqc/verify", body=body, authenticated=True)
+
+    # ------------------------------------------------------------------
+    # VAJRA Evidence Envelope Adapter
+    # ------------------------------------------------------------------
+
+    def evidence_envelope(
+        self,
+        key_id: str,
+        payload: Any,
+        previous_evidence_hash: Optional[str] = None,
+        prior_chain_hashes: Optional[List[str]] = None,
+        profile_id: Optional[str] = None,
+        minimum_classification: str = "HYBRID",
+        trace_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        genesis_hash = hashlib.sha256(b"GENESIS").hexdigest()
+        body: Dict[str, Any] = {
+            "key_id": key_id,
+            "payload": payload,
+            "previous_evidence_hash": previous_evidence_hash or genesis_hash,
+            "prior_chain_hashes": prior_chain_hashes,
+            "profile_id": profile_id,
+            "minimum_classification": minimum_classification,
+            "trace_id": trace_id,
+        }
+        return self._request("POST", "/api/v1/pqc/evidence/envelope", body=body, authenticated=True)
+
+    @staticmethod
+    def build_vajra_provenance_request(
+        envelope: Dict[str, Any],
+        actor_id: str = "QCG-GATEWAY-CORE",
+        capability_id: str = "qcg.pqc.software_crypto",
+        dataset_id: str = "q-sutra-pqc-evidence",
+    ) -> Dict[str, Any]:
+        """
+        Format a VAJRAPQCEvidenceEnvelope into VAJRA RetrievalProvenanceRequest
+        (per ICR integration contract item 7).
+        """
+        audit_metadata = {
+            "envelope_id": envelope.get("envelope_id"),
+            "schema_version": envelope.get("schema_version"),
+            "execution_domain": envelope.get("execution_domain", "SOFTWARE_CRYPTOGRAPHY"),
+            "algorithm_id": envelope.get("algorithm_id"),
+            "profile_id": envelope.get("profile_id"),
+            "profile_version": envelope.get("profile_version"),
+            "classification": envelope.get("classification"),
+            "public_key_id": envelope.get("public_key_id"),
+            "signature_type": envelope.get("signature_type"),
+            "signing_timestamp": envelope.get("signing_timestamp"),
+            "verification_outcome": envelope.get("verification_outcome"),
+            "canonical_digest": envelope.get("canonical_digest"),
+            "previous_evidence_hash": envelope.get("previous_evidence_hash"),
+            "chain_hash": envelope.get("chain_hash"),
+            "merkle_root": envelope.get("merkle_root"),
+            "migration_metadata": envelope.get("migration_metadata"),
+        }
+        return {
+            "trace_id": envelope.get("trace_id"),
+            "actor_id": actor_id,
+            "capability_id": capability_id,
+            "dataset_id": dataset_id,
+            "metadata": audit_metadata,
+        }
+
+    # ------------------------------------------------------------------
+    # Integrated Q-SUTRA Vertical Slice Orchestration (KEM + DSA + VAJRA)
+    # ------------------------------------------------------------------
+
+    def run_vertical_slice(
+        self,
+        payload: Any,
+        sign_profile_id: str = "PQC-ML-DSA-65",
+        minimum_classification: str = "HYBRID",
+        previous_evidence_hash: Optional[str] = None,
+        prior_chain_hashes: Optional[List[str]] = None,
+        trace_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Execute one complete QCG -> PQC (ML-KEM-768 + ML-DSA-65/Hybrid) -> VAJRA
+        evidence envelope vertical slice against ICR.
+        """
+        resolved_trace = trace_id or f"qsutra-{hashlib.sha256(str(time.time()).encode()).hexdigest()[:12]}"
+
+        # 1. ML-KEM-768 Key Establishment & Explicit Key Confirmation
+        kem_key = self.generate_key(
+            profile_id="PQC-ML-KEM-768",
+            minimum_classification="POST_QUANTUM",
+        )
+        kem_encap = self.kem_encapsulate(
+            recipient_key_id=kem_key["key_id"],
+            profile_id="PQC-ML-KEM-768",
+            minimum_classification="POST_QUANTUM",
+            trace_id=resolved_trace,
+        )
+        kem_decap = self.kem_decapsulate(
+            key_id=kem_key["key_id"],
+            ciphertext_b64=kem_encap["ciphertext_b64"],
+            profile_id="PQC-ML-KEM-768",
+            minimum_classification="POST_QUANTUM",
+            trace_id=resolved_trace,
+        )
+        context_str = f"qsutra-session:{resolved_trace}"
+        confirm_init = self.kem_confirm(
+            session_id=kem_encap["session_id"],
+            context=context_str,
+            trace_id=resolved_trace,
+        )
+        confirm_resp = self.kem_confirm(
+            session_id=kem_decap["session_id"],
+            context=context_str,
+            expected_mac_hex=confirm_init["confirmation_mac_hex"],
+            trace_id=resolved_trace,
+        )
+
+        # 2. ML-DSA-65 / Hybrid Signing & Verification
+        sign_key = self.generate_key(
+            profile_id=sign_profile_id,
+            minimum_classification=minimum_classification,
+        )
+        sig_res = self.sign(
+            key_id=sign_key["key_id"],
+            payload=payload,
+            profile_id=sign_profile_id,
+            minimum_classification=minimum_classification,
+            trace_id=resolved_trace,
+        )
+        verify_res = self.verify(
+            payload=payload,
+            signature_b64=sig_res["signature_b64"],
+            profile_id=sign_profile_id,
+            public_key_b64=sig_res["public_key_b64"],
+            key_id=sign_key["key_id"],
+            expected_digest=sig_res["payload_sha256"],
+            minimum_classification=minimum_classification,
+            trace_id=resolved_trace,
+        )
+
+        # 3. Versioned VAJRA PQC Evidence Envelope linked to QCG Ledger Continuity
+        envelope = self.evidence_envelope(
+            key_id=sign_key["key_id"],
+            payload=payload,
+            previous_evidence_hash=previous_evidence_hash,
+            prior_chain_hashes=prior_chain_hashes,
+            profile_id=sign_profile_id,
+            minimum_classification=minimum_classification,
+            trace_id=resolved_trace,
+        )
+
+        return {
+            "status": "COMPLETED" if (confirm_resp.get("confirmed") and verify_res.get("verified")) else "VERIFICATION_FAILED",
+            "trace_id": resolved_trace,
+            "execution_domain": "SOFTWARE_CRYPTOGRAPHY",
+            "quantum_backend_status": "SEPARATE_NOT_INVOKED",
+            "qpu_dependency": False,
+            "pqc_service_url": self.base_url,
+            "kem": {
+                "profile_id": "PQC-ML-KEM-768",
+                "key_id": kem_key["key_id"],
+                "initiator_session_id": kem_encap["session_id"],
+                "responder_session_id": kem_decap["session_id"],
+                "decapsulated": kem_decap.get("decapsulated"),
+                "key_confirmed": confirm_resp.get("confirmed"),
+                "confirmation_mac_hex": confirm_resp.get("confirmation_mac_hex"),
+            },
+            "signature": {
+                "profile_id": sign_profile_id,
+                "algorithm_id": sig_res.get("algorithm_id"),
+                "classification": sig_res.get("classification"),
+                "key_id": sign_key["key_id"],
+                "payload_sha256": sig_res.get("payload_sha256"),
+                "signature_b64": sig_res.get("signature_b64"),
+                "public_key_b64": sig_res.get("public_key_b64"),
+                "verified": verify_res.get("verified"),
+                "reason": verify_res.get("reason"),
+            },
+            "vajra_envelope": envelope,
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }

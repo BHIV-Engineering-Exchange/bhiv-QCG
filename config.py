@@ -139,9 +139,12 @@ GANESH_API_URL: str                 = _str("QCG_GANESH_API_URL", "https://bhiv-q
 GANESH_TIMEOUT: int                 = _int("QCG_GANESH_TIMEOUT_SECONDS", 60)
 GANESH_ENABLED: bool                = os.environ.get("QCG_GANESH_ENABLED", "true").lower() in ("true", "1", "yes")
 
-# -- ICR (Insight Constitutional Runtime) Integration Auth -------------------
+# -- ICR (Insight Constitutional Runtime) Integration Auth & PQC Service -------
 INSIGHT_EXECUTION_TOKEN: str        = _str("INSIGHT_EXECUTION_TOKEN", "")
 TELEMETRY_AUTH_REQUIRED: bool       = _str("QCG_TELEMETRY_AUTH_REQUIRED", "false").lower() == "true"
+ICR_PQC_API_URL: str                = _str("QCG_ICR_PQC_URL", "https://insight-constitutional-runtime.onrender.com")
+ICR_PQC_TIMEOUT_SECONDS: int        = _int("QCG_ICR_PQC_TIMEOUT_SECONDS", 25)
+ICR_PQC_ENABLED: bool               = _str("QCG_ICR_PQC_ENABLED", "true").lower() == "true"
 
 
 def validate():

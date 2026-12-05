@@ -113,6 +113,72 @@ const QCG_API = {
         } catch (err) {
             return { status: "OFFLINE", error: err.message };
         }
+    },
+
+    /**
+     * Fetch ICR PQC service health & supported algorithm inventory.
+     */
+    async getPQCHealth() {
+        const resp = await fetch(`${this.baseUrl}/pqc/health`);
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail?.message || data.detail || `HTTP ${resp.status}`);
+        return data;
+    },
+
+    /**
+     * Execute full Q-SUTRA PQC vertical slice (ML-KEM-768 + ML-DSA/Hybrid + VAJRA envelope).
+     */
+    async runPQCWorkflow(payload) {
+        const resp = await fetch(`${this.baseUrl}/pqc/workflow/demo`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+            const msg = data.detail?.message || (typeof data.detail === "string" ? data.detail : JSON.stringify(data.detail || data));
+            const err = new Error(msg || `HTTP ${resp.status}`);
+            err.status = resp.status;
+            err.detail = data.detail;
+            throw err;
+        }
+        return data;
+    },
+
+    /**
+     * Verify a PQC / Hybrid / Historical ECDSA signature via ICR.
+     */
+    async verifyPQCSignature(payload) {
+        const resp = await fetch(`${this.baseUrl}/pqc/verify`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+            const msg = data.detail?.message || JSON.stringify(data.detail || data);
+            throw new Error(msg || `HTTP ${resp.status}`);
+        }
+        return data;
+    },
+
+    /**
+     * Attempt keygen/sign against ICR (used for policy/downgrade validation).
+     */
+    async generatePQCKey(payload) {
+        const resp = await fetch(`${this.baseUrl}/pqc/keys/generate`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) {
+            const err = new Error(data.detail?.message || JSON.stringify(data.detail || data));
+            err.status = resp.status;
+            err.detail = data.detail;
+            throw err;
+        }
+        return data;
     }
 };
 

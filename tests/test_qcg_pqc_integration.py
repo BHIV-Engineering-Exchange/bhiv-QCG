@@ -1,0 +1,231 @@
+"""
+tests/test_qcg_pqc_integration.py — QCG <-> ICR PQC Integration Tests
+
+Verifies QCG's integration with Insight-Constitutional-Runtime (ICR) PQC APIs
+across acceptance criteria A01, A02, A03, A04, A05, A06, A08, and A09 without
+requiring live network access (deterministic mocked HTTP transport) plus FastAPI
+TestClient route checks.
+"""
+
+import io
+import json
+import urllib.error
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+
+import config
+import web_server
+from pqc_client import ICRPQCClient, ICRPQCError
+
+
+class _FakeHTTPResponse:
+    def __init__(self, status: int, body: dict):
+        self._status = status
+        self._raw = json.dumps(body).encode("utf-8")
+
+    def getcode(self):
+        return self._status
+
+    def read(self):
+        return self._raw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        return False
+
+
+class TestICRPQCClientUnit:
+    def test_auth_headers_include_mode_b_and_optional_bearer(self, monkeypatch):
+        monkeypatch.setattr(config, "INSIGHT_EXECUTION_TOKEN", "test-icr-bearer-token")
+        client = ICRPQCClient(base_url="http://localhost:8000", service_id="QCG-GATEWAY-CORE")
+
+        captured = {}
+
+        def _fake_urlopen(req, timeout=25):
+            captured["url"] = req.full_url
+            captured["headers"] = {k.lower(): v for k, v in req.header_items()}
+            return _FakeHTTPResponse(
+                200,
+                {
+                    "key_id": "pk-test-01",
+                    "owner_service_id": "QCG-GATEWAY-CORE",
+                    "profile_id": "PQC-ML-DSA-65",
+                    "profile_version": "1.0.0",
+                    "algorithm_id": "ML-DSA-65",
+                    "classification": "POST_QUANTUM",
+                    "public_key_b64": "AAAA",
+                    "status": "ACTIVE",
+                    "execution_domain": "SOFTWARE_CRYPTOGRAPHY",
+                },
+            )
+
+        with patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+            res = client.generate_key("PQC-ML-DSA-65", minimum_classification="POST_QUANTUM")
+
+        assert res["key_id"] == "pk-test-01"
+        assert captured["url"] == "http://localhost:8000/api/v1/pqc/keys/generate"
+        assert captured["headers"]["authorization"] == "Bearer test-icr-bearer-token"
+        assert captured["headers"]["x-service-id"] == "QCG-GATEWAY-CORE"
+        assert "x-service-signature" in captured["headers"]
+        assert "x-service-publickey" in captured["headers"]
+
+    def test_downgrade_rejection_propagates_403_without_fallback(self):
+        client = ICRPQCClient(base_url="http://localhost:8000")
+        err_body = json.dumps(
+            {
+                "detail": {
+                    "error_code": "DOWNGRADE_REJECTED",
+                    "message": "Classical profile disallowed under POST_QUANTUM policy",
+                    "requested_profile": "CLASSICAL-ECDSA-P256",
+                    "policy_minimum": "POST_QUANTUM",
+                }
+            }
+        ).encode("utf-8")
+        http_err = urllib.error.HTTPError(
+            url="http://localhost:8000/api/v1/pqc/keys/generate",
+            code=403,
+            msg="Forbidden",
+            hdrs=None,
+            fp=io.BytesIO(err_body),
+        )
+        with patch("urllib.request.urlopen", side_effect=http_err):
+            with pytest.raises(ICRPQCError) as exc_info:
+                client.generate_key("CLASSICAL-ECDSA-P256", minimum_classification="POST_QUANTUM")
+
+        assert exc_info.value.status_code == 403
+        assert exc_info.value.detail["error_code"] == "DOWNGRADE_REJECTED"
+
+    def test_provider_unavailable_fails_closed_with_503(self):
+        client = ICRPQCClient(base_url="http://127.0.0.1:59999")
+        with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("Connection refused")):
+            with pytest.raises(ICRPQCError) as exc_info:
+                client.health()
+
+        assert exc_info.value.status_code == 503
+        assert exc_info.value.detail["error_code"] == "PQC_PROVIDER_UNAVAILABLE"
+        assert exc_info.value.detail["execution_domain"] == "SOFTWARE_CRYPTOGRAPHY"
+
+    def test_vajra_provenance_mapping_fields(self):
+        envelope = {
+            "envelope_id": "env-001",
+            "schema_version": "2.1.0-pqc-adapter",
+            "trace_id": "qsutra-abc123",
+            "execution_domain": "SOFTWARE_CRYPTOGRAPHY",
+            "algorithm_id": "ML-DSA-65",
+            "profile_id": "PQC-ML-DSA-65",
+            "profile_version": "1.0.0",
+            "classification": "POST_QUANTUM",
+            "public_key_id": "pk-dsa-01",
+            "signature_type": "ML-DSA-65",
+            "signing_timestamp": "2026-12-05T10:00:00+00:00",
+            "verification_outcome": "SIGNED",
+            "canonical_digest": "a" * 64,
+            "previous_evidence_hash": "b" * 64,
+            "chain_hash": "c" * 64,
+            "merkle_root": "d" * 64,
+            "migration_metadata": {"legacy_ecdsa_supported": True},
+        }
+        req = ICRPQCClient.build_vajra_provenance_request(envelope)
+        assert req["trace_id"] == "qsutra-abc123"
+        assert req["actor_id"] == "QCG-GATEWAY-CORE"
+        assert req["capability_id"] == "qcg.pqc.software_crypto"
+        assert req["dataset_id"] == "q-sutra-pqc-evidence"
+        assert req["metadata"]["algorithm_id"] == "ML-DSA-65"
+        assert req["metadata"]["merkle_root"] == "d" * 64
+
+
+class TestQCGPQCWebEndpoints:
+    def test_pqc_routes_registered_on_web_server(self):
+        paths = {r.path for r in web_server.app.routes}
+        expected = {
+            "/pqc/health",
+            "/qcg/pqc/health",
+            "/pqc/capabilities",
+            "/pqc/keys/generate",
+            "/pqc/kem/encapsulate",
+            "/pqc/kem/decapsulate",
+            "/pqc/kem/confirm",
+            "/pqc/sign",
+            "/pqc/verify",
+            "/pqc/evidence/envelope",
+            "/pqc/workflow/demo",
+        }
+        assert expected.issubset(paths)
+
+    def test_pqc_workflow_demo_endpoint_separates_qpu_and_no_private_secrets(self, monkeypatch):
+        class _MockPQCClient:
+            def run_vertical_slice(self, **kwargs):
+                return {
+                    "status": "COMPLETED",
+                    "trace_id": "qsutra-mock-01",
+                    "execution_domain": "SOFTWARE_CRYPTOGRAPHY",
+                    "quantum_backend_status": "SEPARATE_NOT_INVOKED",
+                    "qpu_dependency": False,
+                    "kem": {
+                        "profile_id": "PQC-ML-KEM-768",
+                        "key_id": "pk-kem-1",
+                        "decapsulated": True,
+                        "key_confirmed": True,
+                        "confirmation_mac_hex": "deadbeef" * 8,
+                    },
+                    "signature": {
+                        "profile_id": "PQC-ML-DSA-65",
+                        "algorithm_id": "ML-DSA-65",
+                        "classification": "POST_QUANTUM",
+                        "key_id": "pk-dsa-1",
+                        "verified": True,
+                        "reason": "Signature valid",
+                    },
+                    "vajra_envelope": {
+                        "envelope_id": "env-mock-1",
+                        "schema_version": "2.1.0-pqc-adapter",
+                        "trace_id": "qsutra-mock-01",
+                        "algorithm_id": "ML-DSA-65",
+                        "profile_id": "PQC-ML-DSA-65",
+                        "profile_version": "1.0.0",
+                        "merkle_root": "f" * 64,
+                    },
+                }
+
+        monkeypatch.setattr(web_server, "_get_pqc_client", lambda: _MockPQCClient())
+        client = TestClient(web_server.app)
+
+        resp = client.post("/pqc/workflow/demo", json={"payload": {"msg": "hello-qsutra"}})
+        assert resp.status_code == 200
+        body = resp.json()
+
+        assert body["status"] == "COMPLETED"
+        assert body["execution_domain"] == "SOFTWARE_CRYPTOGRAPHY"
+        assert body["quantum_backend_status"] == "SEPARATE_NOT_INVOKED"
+        assert body["qpu_dependency"] is False
+        assert body["kem"]["key_confirmed"] is True
+        assert body["signature"]["verified"] is True
+        # Ensure zero private keys or raw shared secrets leak in JSON
+        serialized = json.dumps(body).lower()
+        assert "private_key" not in serialized
+        assert "secret_bytes" not in serialized
+        assert "shared_secret" not in serialized
+
+    def test_pqc_downgrade_endpoint_surfaces_403(self, monkeypatch):
+        class _RejectingClient:
+            def generate_key(self, **kwargs):
+                raise ICRPQCError(
+                    403,
+                    {
+                        "error_code": "DOWNGRADE_REJECTED",
+                        "message": "Classical profile rejected",
+                    },
+                )
+
+        monkeypatch.setattr(web_server, "_get_pqc_client", lambda: _RejectingClient())
+        client = TestClient(web_server.app)
+        resp = client.post(
+            "/pqc/keys/generate",
+            json={"profile_id": "CLASSICAL-ECDSA-P256", "minimum_classification": "POST_QUANTUM"},
+        )
+        assert resp.status_code == 403
+        assert resp.json()["detail"]["error_code"] == "DOWNGRADE_REJECTED"
