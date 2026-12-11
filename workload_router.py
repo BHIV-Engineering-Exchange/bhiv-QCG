@@ -178,12 +178,15 @@ class WorkloadRouter:
                 ):
                     best_provider = p
                     break
-
-        if best_provider is None:
+        else:
             best_provider = self._registry.get_best_provider(
                 min_qubits=metadata.problem_size,
                 prefer_live=metadata.requires_live_hardware,
             )
+
+        # Never route a hardware-only request to a local/remote simulator
+        if metadata.requires_live_hardware and best_provider is not None and not best_provider.is_live_hardware:
+            best_provider = None
 
         # Determine routing based on suitability + availability
         if suitability == WorkloadSuitability.CLASSICAL_PREFERRED:

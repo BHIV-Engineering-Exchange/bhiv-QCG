@@ -753,12 +753,13 @@ def _to_invocation_result(
     classification = cr.get("classification", "CLASSICAL")
     trust_method = _CLASSIFICATION_TO_TRUST_METHOD.get(classification, "CLASSICAL")
     duration = (_time.time() - start_time) * 1000 if start_time else 0.0
+    is_blocked = cr.get("execution_path") == "BLOCKED" or result.status in ("BLOCKED", "ERROR")
 
     return {
         "invocation_id": invocation_id or result.trace_id,
         "service_id": service_id,
         "operation": operation,
-        "status": "SUCCESS" if result.status == "COMPLETED" else "FAILED",
+        "status": "FAILED" if is_blocked else ("SUCCESS" if result.status == "COMPLETED" else "FAILED"),
         "response": {
             "orchestrator_result": result.to_dict(),
             "classification": classification,
@@ -917,7 +918,11 @@ async def hybrid_submit(payload: HybridSubmitRequest):
         if "OpenQASM compilation error" in fb_reason or "parse failed" in fb_reason or "ExpressionStatement" in fb_reason or "SyntaxError" in fb_reason:
             raise HTTPException(status_code=422, detail=fb_reason)
 
-    return _to_invocation_result(result, start_time=start)
+    inv_result = _to_invocation_result(result, start_time=start)
+    if clf.get("execution_path") == "BLOCKED" or result.status in ("BLOCKED", "ERROR"):
+        from fastapi.responses import JSONResponse
+        return JSONResponse(status_code=503, content=inv_result)
+    return inv_result
 
 
 @app.post("/hybrid/dispatch", tags=["Hybrid Runtime"])
