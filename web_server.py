@@ -958,13 +958,18 @@ async def hybrid_dispatch(payload: CapabilityDispatchRequest):
             classical_fallback_acceptable=workload.get("classical_fallback_acceptable", True),
         )
         result = orchestrator.submit_workload(workload, metadata)
-        return _to_invocation_result(
+        inv_result = _to_invocation_result(
             result,
             invocation_id=invocation_id,
             service_id=payload.service_id,
             operation=payload.operation,
             start_time=start,
         )
+        cr = result.classified_result or {}
+        if cr.get("execution_path") == "BLOCKED" or result.status in ("BLOCKED", "ERROR"):
+            from fastapi.responses import JSONResponse
+            return JSONResponse(status_code=503, content=inv_result)
+        return inv_result
 
     elif payload.operation == "health_check":
         health = orchestrator.get_health()

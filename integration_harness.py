@@ -206,6 +206,11 @@ class TANTRAIntegrationHarness:
             integrity = self.vajra_client.chain_integrity()
             provenance_payload = {
                 "trace_id": trace_id,
+                "actor_id": contract.producer_id or "QCG-GATEWAY-CORE",
+                "capability_id": "qcg.hybrid.execution",
+                "dataset_id": f"qcg-exec-{record.execution_id}",
+                "content_digest": record.execution_hash,
+                "retrieval_outcome": "SUCCESS",
                 "execution_id": record.execution_id,
                 "producer_id": contract.producer_id,
                 "producer_type": contract.producer_type,
