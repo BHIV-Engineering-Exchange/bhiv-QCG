@@ -140,7 +140,7 @@ class TestICRPQCClientUnit:
 
 class TestQCGPQCWebEndpoints:
     def test_pqc_routes_registered_on_web_server(self):
-        paths = {r.path for r in web_server.app.routes}
+        paths = {getattr(r, "path", "") for r in web_server.app.routes}
         expected = {
             "/pqc/health",
             "/qcg/pqc/health",
