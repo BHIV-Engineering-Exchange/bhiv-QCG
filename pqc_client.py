@@ -361,6 +361,13 @@ class ICRPQCClient:
         Format a VAJRAPQCEvidenceEnvelope into VAJRA RetrievalProvenanceRequest
         (per ICR integration contract item 7).
         """
+        raw_payload = envelope.get("payload")
+        canonical_payload = envelope.get("canonical_payload")
+        if canonical_payload is None and raw_payload is not None:
+            canonical_payload = json.dumps(
+                raw_payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            )
+
         audit_metadata = {
             "envelope_id": envelope.get("envelope_id"),
             "schema_version": envelope.get("schema_version"),
@@ -370,10 +377,13 @@ class ICRPQCClient:
             "profile_version": envelope.get("profile_version"),
             "classification": envelope.get("classification"),
             "public_key_id": envelope.get("public_key_id"),
+            "public_key_b64": envelope.get("public_key_b64"),
             "signature_type": envelope.get("signature_type"),
+            "signature_b64": envelope.get("signature_b64"),
             "signing_timestamp": envelope.get("signing_timestamp"),
             "verification_outcome": envelope.get("verification_outcome"),
             "canonical_digest": envelope.get("canonical_digest"),
+            "canonical_payload": canonical_payload,
             "previous_evidence_hash": envelope.get("previous_evidence_hash"),
             "chain_hash": envelope.get("chain_hash"),
             "merkle_root": envelope.get("merkle_root"),

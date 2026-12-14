@@ -289,9 +289,21 @@ class VajraClient:
             raw_response=parsed,
         )
 
-    def check_replay_equality(self, payload: Dict[str, Any]) -> Tuple[int, Any, Optional[str]]:
-        """Submit hash equality payload to /api/replay/equality."""
-        status_code, body, _, err = self._request("POST", "/api/replay/equality", body=payload)
+    def check_replay_equality(self, trace_id_or_payload: Any) -> Tuple[int, Any, Optional[str]]:
+        """Query VAJRA GET /api/replay/equality?trace_id=... for replay determinism."""
+        import urllib.parse
+
+        if isinstance(trace_id_or_payload, dict):
+            trace_id = str(trace_id_or_payload.get("trace_id") or "")
+        else:
+            trace_id = str(trace_id_or_payload or "")
+        query = urllib.parse.urlencode({"trace_id": trace_id}) if trace_id else ""
+        endpoint = f"/api/replay/equality?{query}" if query else "/api/replay/equality"
+        headers: Dict[str, str] = {}
+        secret = self.tantra_secret or getattr(config, "VAJRA_TANTRA_SECRET", "")
+        if secret:
+            headers["Authorization"] = f"Bearer {secret}"
+        status_code, body, _, err = self._request("GET", endpoint, headers=headers or None)
         return status_code, body, err
 
     def submit_relay(self, payload: Dict[str, Any]) -> Tuple[int, Any, Optional[str]]:
