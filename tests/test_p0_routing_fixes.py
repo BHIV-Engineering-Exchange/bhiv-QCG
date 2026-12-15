@@ -31,6 +31,7 @@ def test_qcg_64q_no_provider_fallback_forbidden_returns_503_failed():
     body = resp.json()
     assert body["status"] == "FAILED"
     assert body["response"]["execution_path"] == "BLOCKED"
+    assert isinstance(body["error"], str) and len(body["error"]) > 0
 
 
 def test_qcg_64q_no_provider_fallback_allowed_returns_200_fallback():
@@ -66,6 +67,7 @@ def test_qcg_explicit_unknown_backend_never_uses_aer():
     body = resp.json()
     assert body["status"] == "FAILED"
     assert body["response"]["execution_path"] == "BLOCKED"
+    assert isinstance(body["error"], str) and len(body["error"]) > 0
     assert body["response"]["provider_id"] != "qiskit-aer-local"
 
 
@@ -84,6 +86,7 @@ def test_qcg_hardware_only_without_target_never_uses_aer():
     body = resp.json()
     assert body["status"] == "FAILED"
     assert body["response"]["execution_path"] == "BLOCKED"
+    assert isinstance(body["error"], str) and len(body["error"]) > 0
 
 
 def test_qcg_valid_openqasm_local_simulator_succeeds():
