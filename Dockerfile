@@ -8,14 +8,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     && rm -rf /var/lib/apt/lists/*
 
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
 COPY requirements.txt .
-RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
+RUN pip install --no-cache-dir --upgrade pip && \
+    pip install --no-cache-dir -r requirements.txt
 
 # Stage 2: Production Runtime
 FROM python:3.11-slim AS production
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1
+    PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:$PATH"
 
 WORKDIR /app
 
@@ -28,8 +33,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # Create non-root user
 RUN groupadd -r tantra && useradd -r -g tantra tantra
 
-# Copy installed Python packages from builder
-COPY --from=builder /install /usr/local
+# Copy isolated Python virtualenv (avoids merging over /usr/local/bin in overlayfs)
+COPY --from=builder --chown=tantra:tantra /opt/venv /opt/venv
 
 # Copy application code
 COPY --chown=tantra:tantra . .

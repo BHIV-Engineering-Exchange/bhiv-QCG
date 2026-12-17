@@ -62,6 +62,8 @@ jobs:
       - name: Build and push qcg image
         run: |
           docker buildx build --push \
+            --provenance=false \
+            --sbom=false \
             --tag bhiv/qcg:${{ steps.vars.outputs.sha_short }} \
             --tag bhiv/qcg:latest \
             -f Dockerfile .
@@ -117,6 +119,11 @@ jobs:
 
             # Log in to Docker Hub on the VM to authenticate for private pulls
             echo "${{ secrets.DOCKER_PASSWORD }}" | docker login -u "${{ secrets.DOCKER_USERNAME }}" --password-stdin
+
+            # Check disk space and reclaim unused images/build cache before pulling (running containers stay safe)
+            df -h
+            docker image prune -af --filter "until=24h" || true
+            docker builder prune -af || true
 
             # Restore persistent Release History
             mkdir -p docs
