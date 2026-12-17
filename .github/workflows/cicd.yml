@@ -89,6 +89,7 @@ jobs:
           QCG_KAVACH_ENABLED=true
           QCG_KAVACH_AUTO_PUSH=true
           QCG_SERVER_IP=163.128.209.18
+          VAJRA_TANTRA_SECRET=${{ secrets.VAJRA_TANTRA_SECRET }}
           EOF
 
       - name: Tar deployment files
