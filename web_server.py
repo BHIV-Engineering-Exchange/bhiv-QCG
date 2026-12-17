@@ -1262,6 +1262,7 @@ class PQCWorkflowDemoRequest(BaseModel):
     sign_profile_id: str = "PQC-ML-DSA-65"
     minimum_classification: str = "HYBRID"
     trace_id: Optional[str] = None
+    push_to_kavach: Optional[bool] = None
 
 
 @app.get("/pqc/health", tags=["PQC Service"])
@@ -1450,8 +1451,248 @@ async def pqc_workflow_demo(req: PQCWorkflowDemoRequest):
             trace_id=req.trace_id,
         )
         res["vajra_anchor"] = _anchor_pqc_envelope_to_vajra(res["vajra_envelope"])
+        should_push_kavach = (
+            req.push_to_kavach
+            if req.push_to_kavach is not None
+            else getattr(qcg_config, "KAVACH_AUTO_PUSH", False)
+        )
+        if should_push_kavach:
+            res["kavach_forward"] = _forward_pqc_result_to_kavach(res)
+        else:
+            from kavach_client import build_pqc_envelope_event
+            res["kavach_event_preview"] = build_pqc_envelope_event(
+                envelope=res.get("vajra_envelope"),
+                signature_info=res.get("signature"),
+                outcome_kind="VERIFIED" if res.get("signature", {}).get("verified") else "SIGNATURE_INVALID",
+                trace_id=res.get("trace_id"),
+            )
+            res["kavach_forward"] = {"status": "PREVIEW_ONLY", "pushed": False}
         return res
     except ICRPQCError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+# ===========================================================================
+# Q-SUTRA Cyber-Kavach Security & Posture Integration Routes
+# ===========================================================================
+
+_kavach_client = None
+
+
+def _get_kavach_client():
+    global _kavach_client
+    if _kavach_client is None:
+        from kavach_client import KavachClient
+        _kavach_client = KavachClient()
+    return _kavach_client
+
+
+class KavachPQCForwardRequest(BaseModel):
+    envelope: Optional[Dict[str, Any]] = None
+    signature_info: Optional[Dict[str, Any]] = None
+    outcome_kind: str = "VERIFIED"
+    trace_id: Optional[str] = None
+    reason_message: Optional[str] = None
+    client_ip: str = "127.0.0.1"
+
+
+class KavachSamacharForwardRequest(BaseModel):
+    samachar_signal_id: str
+    publisher: str = "samachar"
+    published_at: Optional[str] = None
+    confidence: float = 0.85
+    context_tags: List[str] = Field(default_factory=list)
+    summary: str = "Samachar threat/context signal ingested"
+    trace_id: Optional[str] = None
+    severity_status: str = "WARNING"
+    client_ip: str = "127.0.0.1"
+
+
+class KavachBatchPushRequest(BaseModel):
+    events: List[Dict[str, Any]]
+    baseline_events: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+def _forward_pqc_result_to_kavach(
+    workflow_res: Dict[str, Any],
+    outcome_kind: Optional[str] = None,
+    reason_message: Optional[str] = None,
+) -> Dict[str, Any]:
+    from kavach_client import KavachClientError, build_pqc_envelope_event
+
+    resolved_outcome = outcome_kind or (
+        "VERIFIED" if workflow_res.get("signature", {}).get("verified") else "SIGNATURE_INVALID"
+    )
+    event = build_pqc_envelope_event(
+        envelope=workflow_res.get("vajra_envelope"),
+        signature_info=workflow_res.get("signature"),
+        outcome_kind=resolved_outcome,
+        trace_id=workflow_res.get("trace_id"),
+        reason_message=reason_message,
+    )
+    try:
+        resp = _get_kavach_client().push_events([event])
+        return {"status": "PUSHED", "pushed": True, "event_id": event["event_id"], "kavach_response": resp}
+    except KavachClientError as exc:
+        return {"status": "ERROR", "pushed": False, "http_status": exc.status_code, "detail": exc.detail}
+
+
+@app.get("/kavach/health", tags=["Cyber-Kavach"])
+@app.get("/qcg/kavach/health", tags=["Cyber-Kavach"])
+async def kavach_health():
+    """Check Cyber-Kavach liveness & readiness (server-side; never exposes X-API-Key)."""
+    from kavach_client import KavachClientError
+    client = _get_kavach_client()
+    try:
+        live = client.health()
+        readiness = client.ready()
+        return {
+            "status": "UP",
+            "kavach_url": client.base_url,
+            "key_configured": client.is_configured(),
+            "auto_push_enabled": getattr(qcg_config, "KAVACH_AUTO_PUSH", False),
+            "liveness": live,
+            "readiness": readiness,
+        }
+    except KavachClientError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@app.get("/kavach/posture", tags=["Cyber-Kavach"])
+@app.get("/qcg/kavach/posture", tags=["Cyber-Kavach"])
+async def kavach_posture():
+    from kavach_client import KavachClientError
+    try:
+        return _get_kavach_client().get_posture()
+    except KavachClientError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@app.get("/kavach/incidents", tags=["Cyber-Kavach"])
+@app.get("/qcg/kavach/incidents", tags=["Cyber-Kavach"])
+async def kavach_incidents():
+    from kavach_client import KavachClientError
+    try:
+        return _get_kavach_client().get_incidents()
+    except KavachClientError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@app.get("/kavach/incidents/{incident_id}", tags=["Cyber-Kavach"])
+@app.get("/qcg/kavach/incidents/{incident_id}", tags=["Cyber-Kavach"])
+async def kavach_incident_detail(incident_id: str):
+    from kavach_client import KavachClientError
+    try:
+        return _get_kavach_client().get_incident(incident_id)
+    except KavachClientError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@app.get("/kavach/incidents/{incident_id}/responses", tags=["Cyber-Kavach"])
+@app.get("/qcg/kavach/incidents/{incident_id}/responses", tags=["Cyber-Kavach"])
+async def kavach_incident_responses(incident_id: str):
+    from kavach_client import KavachClientError
+    try:
+        return _get_kavach_client().get_incident_responses(incident_id)
+    except KavachClientError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@app.get("/kavach/evidence/verify", tags=["Cyber-Kavach"])
+@app.get("/qcg/kavach/evidence/verify", tags=["Cyber-Kavach"])
+async def kavach_evidence_verify():
+    from kavach_client import KavachClientError
+    try:
+        return _get_kavach_client().verify_evidence()
+    except KavachClientError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@app.get("/kavach/evidence/export", tags=["Cyber-Kavach"])
+@app.get("/qcg/kavach/evidence/export", tags=["Cyber-Kavach"])
+async def kavach_evidence_export():
+    from kavach_client import KavachClientError
+    try:
+        return _get_kavach_client().export_evidence()
+    except KavachClientError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@app.post("/kavach/events/preview", tags=["Cyber-Kavach"])
+@app.post("/qcg/kavach/events/preview", tags=["Cyber-Kavach"])
+async def kavach_preview_pqc_event(req: KavachPQCForwardRequest):
+    """Build a Canonical Security Event v1.0.0 locally without pushing to live Cyber-Kavach."""
+    from kavach_client import build_pqc_envelope_event
+    try:
+        event = build_pqc_envelope_event(
+            envelope=req.envelope,
+            signature_info=req.signature_info,
+            outcome_kind=req.outcome_kind,
+            trace_id=req.trace_id,
+            reason_message=req.reason_message,
+            client_ip=req.client_ip,
+        )
+        return {"events": [event], "baseline_events": []}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+
+@app.post("/kavach/events/push", tags=["Cyber-Kavach"])
+@app.post("/qcg/kavach/events/push", tags=["Cyber-Kavach"])
+async def kavach_push_pqc_event(req: KavachPQCForwardRequest):
+    """Map a PQC/VAJRA result into Canonical Security Event v1.0.0 and push to Cyber-Kavach."""
+    from kavach_client import KavachClientError, build_pqc_envelope_event
+    try:
+        event = build_pqc_envelope_event(
+            envelope=req.envelope,
+            signature_info=req.signature_info,
+            outcome_kind=req.outcome_kind,
+            trace_id=req.trace_id,
+            reason_message=req.reason_message,
+            client_ip=req.client_ip,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+
+    try:
+        resp = _get_kavach_client().push_events([event])
+        return {"status": "PUSHED", "event": event, "kavach_response": resp}
+    except KavachClientError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@app.post("/kavach/events/batch", tags=["Cyber-Kavach"])
+@app.post("/qcg/kavach/events/batch", tags=["Cyber-Kavach"])
+async def kavach_push_batch(req: KavachBatchPushRequest):
+    """Push a raw Canonical Security Event v1.0.0 batch to Cyber-Kavach."""
+    from kavach_client import KavachClientError
+    try:
+        return _get_kavach_client().push_events(req.events, baseline_events=req.baseline_events)
+    except KavachClientError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+
+
+@app.post("/kavach/samachar/forward", tags=["Cyber-Kavach"])
+@app.post("/qcg/kavach/samachar/forward", tags=["Cyber-Kavach"])
+async def kavach_forward_samachar(req: KavachSamacharForwardRequest):
+    """Map a Samachar signal into Canonical Security Event v1.0.0 and forward to Cyber-Kavach."""
+    from kavach_client import KavachClientError, build_samachar_signal_event
+    pub_ts = req.published_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    event = build_samachar_signal_event(
+        samachar_signal_id=req.samachar_signal_id,
+        publisher=req.publisher,
+        published_at=pub_ts,
+        confidence=req.confidence,
+        context_tags=req.context_tags,
+        summary=req.summary,
+        trace_id=req.trace_id,
+        severity_status=req.severity_status,
+        client_ip=req.client_ip,
+    )
+    try:
+        resp = _get_kavach_client().push_events([event])
+        return {"status": "FORWARDED", "event": event, "kavach_response": resp}
+    except KavachClientError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail)
 
 

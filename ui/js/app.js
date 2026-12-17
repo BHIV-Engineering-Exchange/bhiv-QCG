@@ -11,6 +11,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (window.RahilBuilder) window.RahilBuilder.init();
     if (window.GauriResults) window.GauriResults.init();
     if (window.PQCPanel) window.PQCPanel.init();
+    if (window.KavachPanel) window.KavachPanel.init();
 
     // 2. Bind Dispatch Handler
     const dispatchBtn = document.getElementById("dispatch-btn");

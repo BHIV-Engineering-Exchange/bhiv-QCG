@@ -333,6 +333,47 @@
             </div>
         </section>
 
+        <!-- ROW 4: CYBER-KAVACH SECURITY POSTURE & CORRELATION (Human-Governed) -->
+        <section class="lg:col-span-12 bg-cardbg rounded-xl border border-bordercol p-5 shadow-lg">
+            <div class="flex flex-wrap items-center justify-between pb-3 mb-4 border-b border-bordercol gap-3">
+                <div>
+                    <h2 class="text-xs font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-2">
+                        <span>🛡️</span> 5. Cyber-Kavach Security Posture &amp; Incident Correlation
+                    </h2>
+                    <p class="text-[11px] text-slate-400 mt-0.5">
+                        Authority: <strong class="text-cyan-300 font-mono">HUMAN_GOVERNED</strong> &mdash;
+                        Server-side <code class="text-slate-300">X-API-Key</code> proxy; no autonomous blocking.
+                    </p>
+                </div>
+                <div class="flex flex-wrap items-center gap-2">
+                    <span id="kavach-health-badge" class="px-2 py-0.5 rounded text-[10px] font-mono bg-slate-800 text-slate-300 border border-slate-700">KAVACH: CHECKING...</span>
+                    <button id="kavach-refresh-btn" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-200 transition">🔄 Refresh Posture</button>
+                    <button id="kavach-export-btn" class="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-200 transition">💾 Export Kavach Log</button>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+                <div class="lg:col-span-4 space-y-2.5">
+                    <button id="kavach-preview-btn" class="w-full py-2 px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-cyan-200 font-semibold text-xs transition">
+                        🔍 Preview Canonical Event (v1.0.0)
+                    </button>
+                    <button id="kavach-push-btn" class="w-full py-2 px-3 rounded-lg bg-cyan-700 hover:bg-cyan-600 text-white font-bold text-xs tracking-wider uppercase transition">
+                        📤 Push Last PQC Event to Cyber-Kavach
+                    </button>
+                    <button id="kavach-verify-btn" class="w-full py-1.5 px-3 rounded bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-mono text-emerald-300 transition">
+                        ✓ Verify Hash-Chain Integrity
+                    </button>
+                    <div id="kavach-posture-summary" class="p-3 rounded-lg bg-darkbg/70 border border-bordercol text-[11px] font-mono text-slate-300">
+                        Click "Refresh Posture" to query Cyber-Kavach.
+                    </div>
+                </div>
+                <div class="lg:col-span-8">
+                    <div id="kavach-status-msg" class="hidden"></div>
+                    <pre id="kavach-output-json" class="mt-2 max-h-60 overflow-auto bg-darkbg p-3 rounded-lg border border-bordercol text-[10px] font-mono text-cyan-300 whitespace-pre-wrap">Awaiting Cyber-Kavach posture query or Canonical Event preview...</pre>
+                </div>
+            </div>
+        </section>
+
     </main>
 
     <!-- Certificate Inspection Modal -->
@@ -361,6 +402,7 @@
     <script src="/studio/js/rahil_builder.js"></script>
     <script src="/studio/js/gauri_results.js"></script>
     <script src="/studio/js/pqc_panel.js"></script>
+    <script src="/studio/js/kavach_panel.js"></script>
     <script src="/studio/js/app.js"></script>
 </body>
 </html>

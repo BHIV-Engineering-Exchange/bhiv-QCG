@@ -146,6 +146,13 @@ ICR_PQC_API_URL: str                = _str("QCG_ICR_PQC_URL", "https://insight-c
 ICR_PQC_TIMEOUT_SECONDS: int        = _int("QCG_ICR_PQC_TIMEOUT_SECONDS", 25)
 ICR_PQC_ENABLED: bool               = _str("QCG_ICR_PQC_ENABLED", "true").lower() == "true"
 
+# -- Cyber-Kavach Security & Posture Integration (Q-SUTRA) -------------------
+KAVACH_API_URL: str                 = _str("QCG_KAVACH_API_URL", "https://kavach.blackholeinfiverse.com")
+KAVACH_API_KEY: str                 = _str("QCG_KAVACH_API_KEY", "")
+KAVACH_TIMEOUT_SECONDS: int         = _int("QCG_KAVACH_TIMEOUT_SECONDS", 15)
+KAVACH_ENABLED: bool                = _str("QCG_KAVACH_ENABLED", "true").lower() == "true"
+KAVACH_AUTO_PUSH: bool              = _str("QCG_KAVACH_AUTO_PUSH", "false").lower() == "true"
+
 
 def validate():
     """Validate config at startup. Raises ValueError on bad values."""

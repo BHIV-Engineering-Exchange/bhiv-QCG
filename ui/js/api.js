@@ -188,6 +188,66 @@ const QCG_API = {
             throw err;
         }
         return data;
+    },
+
+    /**
+     * Cyber-Kavach proxy endpoints (X-API-Key stays strictly server-side).
+     */
+    async getKavachHealth() {
+        const resp = await fetch(`${this.baseUrl}/kavach/health`);
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail?.message || JSON.stringify(data.detail || data) || `HTTP ${resp.status}`);
+        return data;
+    },
+
+    async getKavachPosture() {
+        const resp = await fetch(`${this.baseUrl}/kavach/posture`);
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail?.message || JSON.stringify(data.detail || data) || `HTTP ${resp.status}`);
+        return data;
+    },
+
+    async getKavachIncidents() {
+        const resp = await fetch(`${this.baseUrl}/kavach/incidents`);
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail?.message || JSON.stringify(data.detail || data) || `HTTP ${resp.status}`);
+        return data;
+    },
+
+    async verifyKavachEvidence() {
+        const resp = await fetch(`${this.baseUrl}/kavach/evidence/verify`);
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail?.message || JSON.stringify(data.detail || data) || `HTTP ${resp.status}`);
+        return data;
+    },
+
+    async exportKavachEvidence() {
+        const resp = await fetch(`${this.baseUrl}/kavach/evidence/export`);
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail?.message || JSON.stringify(data.detail || data) || `HTTP ${resp.status}`);
+        return data;
+    },
+
+    async previewKavachEvent(payload) {
+        const resp = await fetch(`${this.baseUrl}/kavach/events/preview`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail?.message || data.detail || `HTTP ${resp.status}`);
+        return data;
+    },
+
+    async pushKavachEvent(payload) {
+        const resp = await fetch(`${this.baseUrl}/kavach/events/push`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(data.detail?.message || JSON.stringify(data.detail || data) || `HTTP ${resp.status}`);
+        return data;
     }
 };
 
