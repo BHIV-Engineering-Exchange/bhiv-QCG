@@ -66,7 +66,16 @@ const QCG_API = {
             });
             if (!resp.ok) {
                 const errData = await resp.json().catch(() => ({}));
-                throw new Error(errData.detail || errData.message || `HTTP ${resp.status}`);
+                const blockedReason =
+                    errData?.response?.orchestrator_result?.classified_result?.blocked_reason ||
+                    errData?.response?.orchestrator_result?.routing_decision?.reason;
+                throw new Error(
+                    errData.detail ||
+                    errData.message ||
+                    errData.error ||
+                    blockedReason ||
+                    `HTTP ${resp.status}`
+                );
             }
             return await resp.json();
         } catch (err) {

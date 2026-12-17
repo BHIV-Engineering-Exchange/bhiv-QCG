@@ -419,6 +419,21 @@
       "previous_execution_hash": "809da3b3df594d78cbc0996ac801cb6c2c95e5e627594222ffe0a2be41fea26b",
       "execution_root_hash": "8e066087445b61d0500b8dfe6d951428d9d424613488ffb45af98ba8130d81a1",
       "schema_version": "2.0.0"
+    },
+    {
+      "execution_id": "1cfbc391-a11c-493d-8dc3-0361d358f7ec",
+      "trace_id": "68424d03-5099-4c1c-a162-99dafc11c429",
+      "replay_reference": 0,
+      "execution_sequence": 29,
+      "producer_identity": "qiskit-aer-local",
+      "runtime_identity": "HYBRID_RUNTIME_v1",
+      "governance_identity": "QCG_GOVERNANCE",
+      "execution_status": "LOCAL",
+      "runtime_hash": "cd29370dfcf3657f13727088e900e3406e4a09fa130006b35a66221e7c0747a4",
+      "execution_hash": "c1e785ab000028fbb448e98299efb51c737826b6df6e8b197f02c018f7fe360e",
+      "previous_execution_hash": "60b65dfd831c06cdf478d20ed8b685cae0db9c405962afeeede9ef18255d914a",
+      "execution_root_hash": "4545a2297223ffa55c7a378a2011d4303ff5409cae462d69f8f5b3ff36185673",
+      "schema_version": "2.0.0"
     }
   ],
   "evidence_hashes": [
@@ -449,9 +464,10 @@
     "57120e1b0af56f82979a4e550fc22bf3c49f4d6507f78fddbbfc69755da27c31",
     "e91dc2111c1bf0fc99e7b44740ed88e695281a93e477390e3a056dfea869af43",
     "809da3b3df594d78cbc0996ac801cb6c2c95e5e627594222ffe0a2be41fea26b",
-    "60b65dfd831c06cdf478d20ed8b685cae0db9c405962afeeede9ef18255d914a"
+    "60b65dfd831c06cdf478d20ed8b685cae0db9c405962afeeede9ef18255d914a",
+    "15a50846e73539ee544d0d3d08b775bee7e8fa0d61668bcad17763f500375db6"
   ],
-  "current_head": "60b65dfd831c06cdf478d20ed8b685cae0db9c405962afeeede9ef18255d914a",
-  "saved_at": "2026-12-05T10:27:46.597788+00:00",
-  "chain_length": 28
+  "current_head": "15a50846e73539ee544d0d3d08b775bee7e8fa0d61668bcad17763f500375db6",
+  "saved_at": "2026-12-14T08:41:12.810966+00:00",
+  "chain_length": 29
 }

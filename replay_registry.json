@@ -1,5 +1,5 @@
 {
-  "sequence_counter": 256,
+  "sequence_counter": 257,
   "entries": {
     "reset-001": {
       "message_id": "reset-001",
@@ -1280,6 +1280,11 @@
       "message_id": "b894eed6-563f-4bfc-9053-09418061db98",
       "sequence_number": 256,
       "issued_at": 1796466466.5904343
+    },
+    "68424d03-5099-4c1c-a162-99dafc11c429": {
+      "message_id": "68424d03-5099-4c1c-a162-99dafc11c429",
+      "sequence_number": 257,
+      "issued_at": 1797237672.8070388
     }
   }
 }

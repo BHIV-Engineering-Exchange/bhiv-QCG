@@ -754,6 +754,16 @@ def _to_invocation_result(
     trust_method = _CLASSIFICATION_TO_TRUST_METHOD.get(classification, "CLASSICAL")
     duration = (_time.time() - start_time) * 1000 if start_time else 0.0
     is_blocked = cr.get("execution_path") == "BLOCKED" or result.status in ("BLOCKED", "ERROR")
+    blocked_reason = (
+        cr.get("blocked_reason")
+        or (result.routing_decision or {}).get("reason")
+        or str(result.stages.get("error", ""))
+    )
+    error_msg = (
+        (blocked_reason or "Execution blocked")
+        if is_blocked
+        else (None if result.status == "COMPLETED" else str(result.stages.get("error", "")))
+    )
 
     return {
         "invocation_id": invocation_id or result.trace_id,
@@ -778,7 +788,7 @@ def _to_invocation_result(
             "classification": classification,
             "execution_path": cr.get("execution_path", "LOCAL"),
         },
-        "error": None if result.status == "COMPLETED" else str(result.stages.get("error", "")),
+        "error": error_msg,
     }
 
 
@@ -958,13 +968,18 @@ async def hybrid_dispatch(payload: CapabilityDispatchRequest):
             classical_fallback_acceptable=workload.get("classical_fallback_acceptable", True),
         )
         result = orchestrator.submit_workload(workload, metadata)
-        return _to_invocation_result(
+        inv_result = _to_invocation_result(
             result,
             invocation_id=invocation_id,
             service_id=payload.service_id,
             operation=payload.operation,
             start_time=start,
         )
+        cr = result.classified_result or {}
+        if cr.get("execution_path") == "BLOCKED" or result.status in ("BLOCKED", "ERROR"):
+            from fastapi.responses import JSONResponse
+            return JSONResponse(status_code=503, content=inv_result)
+        return inv_result
 
     elif payload.operation == "health_check":
         health = orchestrator.get_health()
