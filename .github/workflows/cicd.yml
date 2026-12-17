@@ -82,6 +82,13 @@ jobs:
         run: |
           cat <<'EOF' > .env
           ${{ secrets.QCG_ENV_FILE }}
+
+          QCG_KAVACH_API_URL=https://kavach.blackholeinfiverse.com
+          QCG_KAVACH_API_KEY=${{ secrets.QCG_KAVACH_API_KEY }}
+          QCG_KAVACH_TIMEOUT_SECONDS=15
+          QCG_KAVACH_ENABLED=true
+          QCG_KAVACH_AUTO_PUSH=true
+          QCG_SERVER_IP=163.128.209.18
           EOF
 
       - name: Tar deployment files
