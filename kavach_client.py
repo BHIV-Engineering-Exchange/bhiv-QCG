@@ -24,8 +24,10 @@ from __future__ import annotations
 import json
 import logging
 import os
+import socket
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from datetime import datetime, timezone
@@ -74,6 +76,89 @@ def _utc_now_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+_LOOPBACK_IPS = frozenset({"", "127.0.0.1", "::1", "localhost", "testclient"})
+
+
+def _is_non_loopback_ip(ip: Optional[str]) -> bool:
+    return bool(ip and ip.strip() not in _LOOPBACK_IPS)
+
+
+def _detect_outbound_ip() -> str:
+    """Detect non-loopback host/outbound interface IP without transmitting packets."""
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.connect(("1.1.1.1", 80))
+            ip = sock.getsockname()[0]
+            if _is_non_loopback_ip(ip):
+                return ip
+        finally:
+            sock.close()
+    except Exception:
+        pass
+    try:
+        ip = socket.gethostbyname(socket.gethostname())
+        if _is_non_loopback_ip(ip):
+            return ip
+    except Exception:
+        pass
+    return "127.0.0.1"
+
+
+def _normalize_ip_or_host(value: Optional[str]) -> str:
+    """Extract bare IP/host if someone sets a URL like http://163.128.209.18:8091."""
+    if not value:
+        return ""
+    raw = value.strip()
+    if "://" in raw:
+        parsed = urllib.parse.urlparse(raw)
+        return (parsed.hostname or "").strip()
+    if raw.count(":") == 1 and "." in raw:
+        # IPv4:port
+        return raw.split(":", 1)[0].strip()
+    return raw
+
+
+def resolve_client_ip(request: Any = None, explicit_ip: Optional[str] = None) -> str:
+    """
+    Resolve the real originating client IP or QCG server IP instead of 127.0.0.1.
+
+    Order:
+      1. Explicit non-loopback client_ip
+      2. Reverse-proxy X-Forwarded-For (leftmost non-loopback entry)
+      3. Reverse-proxy X-Real-IP
+      4. Direct socket request.client.host (if non-loopback)
+      5. Configured QCG_SERVER_IP (e.g., production VM IP; strips scheme/port if URL given)
+      6. Detected non-loopback outbound host IP
+    """
+    norm_explicit = _normalize_ip_or_host(explicit_ip)
+    if _is_non_loopback_ip(norm_explicit):
+        return norm_explicit
+
+    if request is not None:
+        headers = getattr(request, "headers", None)
+        if headers:
+            xff = headers.get("x-forwarded-for") or headers.get("X-Forwarded-For")
+            if xff:
+                for part in xff.split(","):
+                    candidate = _normalize_ip_or_host(part)
+                    if _is_non_loopback_ip(candidate):
+                        return candidate
+            x_real = _normalize_ip_or_host(headers.get("x-real-ip") or headers.get("X-Real-IP"))
+            if _is_non_loopback_ip(x_real):
+                return x_real
+        client_obj = getattr(request, "client", None)
+        host = _normalize_ip_or_host(getattr(client_obj, "host", None) if client_obj else None)
+        if _is_non_loopback_ip(host):
+            return host
+
+    configured_ip = _normalize_ip_or_host(os.environ.get("QCG_SERVER_IP") or getattr(config, "SERVER_IP", ""))
+    if _is_non_loopback_ip(configured_ip):
+        return configured_ip
+
+    return _detect_outbound_ip()
+
+
 def build_canonical_security_event(
     *,
     event_type: str,
@@ -87,7 +172,7 @@ def build_canonical_security_event(
     source_system: str = "qcg",
     integrity_hash: Optional[str] = None,
     metadata: Optional[Dict[str, Any]] = None,
-    client_ip: str = "127.0.0.1",
+    client_ip: Optional[str] = None,
     actor_id: str = "svc_qcg",
     actor_type: str = "service",
     role: str = "service_agent",
@@ -116,7 +201,10 @@ def build_canonical_security_event(
         resource["integrity_hash"] = integrity_hash
 
     event_meta: Dict[str, Any] = dict(metadata or {})
-    event_meta.setdefault("client_ip", client_ip)
+    if _is_non_loopback_ip(client_ip):
+        event_meta["client_ip"] = client_ip.strip()
+    elif not _is_non_loopback_ip(event_meta.get("client_ip")):
+        event_meta["client_ip"] = resolve_client_ip()
 
     return {
         "schema_version": "1.0.0",
@@ -150,7 +238,8 @@ def build_pqc_envelope_event(
     outcome_kind: str = "VERIFIED",
     trace_id: Optional[str] = None,
     reason_message: Optional[str] = None,
-    client_ip: str = "127.0.0.1",
+    client_ip: Optional[str] = None,
+    extra_metadata: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """
     Map a VAJRA PQC evidence envelope or PQC verification/downgrade event into
@@ -171,9 +260,9 @@ def build_pqc_envelope_event(
     resolved_trace = trace_id or env.get("trace_id") or f"qsutra-{uuid.uuid4().hex[:12]}"
     envelope_id = env.get("envelope_id") or sig.get("key_id") or f"env-{resolved_trace}"
     integrity_hash = (
-        env.get("chain_hash")
-        or env.get("canonical_digest")
+        env.get("canonical_digest")
         or sig.get("payload_sha256")
+        or env.get("chain_hash")
     )
 
     mapping = {
@@ -190,17 +279,21 @@ def build_pqc_envelope_event(
 
     event_type, action, resource_type, status_val, reason_code, default_msg = mapping[outcome_kind]
 
+    resolved_ip = resolve_client_ip(explicit_ip=client_ip)
     metadata: Dict[str, Any] = {
-        "client_ip": client_ip,
+        "client_ip": resolved_ip,
         "crypto_mode": env.get("execution_domain") or "SOFTWARE_CRYPTOGRAPHY",
         "algorithm_id": env.get("algorithm_id") or sig.get("algorithm_id"),
         "profile_id": env.get("profile_id") or sig.get("profile_id"),
         "profile_version": env.get("profile_version") or "1.0.0",
+        "classification": env.get("classification") or sig.get("classification"),
         "public_key_id": env.get("public_key_id") or sig.get("key_id"),
         "signature_type": env.get("signature_type") or sig.get("algorithm_id"),
         "verification_outcome": env.get("verification_outcome") or outcome_kind,
         "merkle_root": env.get("merkle_root"),
     }
+    if extra_metadata:
+        metadata.update(extra_metadata)
     # Remove None entries cleanly while retaining non-null PQC fields
     metadata = {k: v for k, v in metadata.items() if v is not None}
 
@@ -230,13 +323,14 @@ def build_samachar_signal_event(
     summary: str = "Samachar threat/context signal ingested",
     trace_id: Optional[str] = None,
     severity_status: str = "WARNING",
-    client_ip: str = "127.0.0.1",
+    client_ip: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Build a Canonical Security Event v1.0.0 for a Samachar threat/context signal
     per Cyber-Kavach spec Section 4 (source_system="samachar").
     """
     resolved_trace = trace_id or f"samachar-{uuid.uuid4().hex[:12]}"
+    resolved_ip = resolve_client_ip(explicit_ip=client_ip)
     return build_canonical_security_event(
         event_type="samachar.signal",
         action="upload",
@@ -250,9 +344,9 @@ def build_samachar_signal_event(
         actor_id="svc_samachar",
         actor_type="service",
         role="service_agent",
-        client_ip=client_ip,
+        client_ip=resolved_ip,
         metadata={
-            "client_ip": client_ip,
+            "client_ip": resolved_ip,
             "samachar_signal_id": samachar_signal_id,
             "publisher": publisher,
             "published_at": published_at,

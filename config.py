@@ -152,6 +152,7 @@ KAVACH_API_KEY: str                 = _str("QCG_KAVACH_API_KEY", "")
 KAVACH_TIMEOUT_SECONDS: int         = _int("QCG_KAVACH_TIMEOUT_SECONDS", 15)
 KAVACH_ENABLED: bool                = _str("QCG_KAVACH_ENABLED", "true").lower() == "true"
 KAVACH_AUTO_PUSH: bool              = _str("QCG_KAVACH_AUTO_PUSH", "false").lower() == "true"
+SERVER_IP: str                      = _str("QCG_SERVER_IP", "")
 
 
 def validate():

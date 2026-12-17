@@ -1433,14 +1433,16 @@ async def pqc_evidence_envelope(req: PQCEnvelopeProxyRequest):
 
 @app.post("/pqc/workflow/demo", tags=["PQC Service"])
 @app.post("/qcg/pqc/workflow/demo", tags=["PQC Service"])
-async def pqc_workflow_demo(req: PQCWorkflowDemoRequest):
+async def pqc_workflow_demo(req: PQCWorkflowDemoRequest, request: Request):
     """
     Execute the end-to-end QCG -> ICR PQC (ML-KEM-768 + ML-DSA-65/Hybrid) ->
     VAJRA Evidence Envelope vertical slice.
     """
     from pqc_client import ICRPQCError
+    from kavach_client import build_pqc_envelope_event, resolve_client_ip
     orch = _get_orchestrator()
     ledger = orch.get_evidence_ledger()
+    resolved_ip = resolve_client_ip(request)
     try:
         res = _get_pqc_client().run_vertical_slice(
             payload=req.payload,
@@ -1454,17 +1456,17 @@ async def pqc_workflow_demo(req: PQCWorkflowDemoRequest):
         should_push_kavach = (
             req.push_to_kavach
             if req.push_to_kavach is not None
-            else getattr(qcg_config, "KAVACH_AUTO_PUSH", False)
+            else (getattr(qcg_config, "KAVACH_AUTO_PUSH", False) and not os.environ.get("PYTEST_CURRENT_TEST"))
         )
         if should_push_kavach:
-            res["kavach_forward"] = _forward_pqc_result_to_kavach(res)
+            res["kavach_forward"] = _forward_pqc_result_to_kavach(res, client_ip=resolved_ip)
         else:
-            from kavach_client import build_pqc_envelope_event
             res["kavach_event_preview"] = build_pqc_envelope_event(
                 envelope=res.get("vajra_envelope"),
                 signature_info=res.get("signature"),
                 outcome_kind="VERIFIED" if res.get("signature", {}).get("verified") else "SIGNATURE_INVALID",
                 trace_id=res.get("trace_id"),
+                client_ip=resolved_ip,
             )
             res["kavach_forward"] = {"status": "PREVIEW_ONLY", "pushed": False}
         return res
@@ -1493,7 +1495,8 @@ class KavachPQCForwardRequest(BaseModel):
     outcome_kind: str = "VERIFIED"
     trace_id: Optional[str] = None
     reason_message: Optional[str] = None
-    client_ip: str = "127.0.0.1"
+    client_ip: Optional[str] = None
+    extra_metadata: Optional[Dict[str, Any]] = None
 
 
 class KavachSamacharForwardRequest(BaseModel):
@@ -1505,7 +1508,7 @@ class KavachSamacharForwardRequest(BaseModel):
     summary: str = "Samachar threat/context signal ingested"
     trace_id: Optional[str] = None
     severity_status: str = "WARNING"
-    client_ip: str = "127.0.0.1"
+    client_ip: Optional[str] = None
 
 
 class KavachBatchPushRequest(BaseModel):
@@ -1517,6 +1520,7 @@ def _forward_pqc_result_to_kavach(
     workflow_res: Dict[str, Any],
     outcome_kind: Optional[str] = None,
     reason_message: Optional[str] = None,
+    client_ip: Optional[str] = None,
 ) -> Dict[str, Any]:
     from kavach_client import KavachClientError, build_pqc_envelope_event
 
@@ -1529,6 +1533,7 @@ def _forward_pqc_result_to_kavach(
         outcome_kind=resolved_outcome,
         trace_id=workflow_res.get("trace_id"),
         reason_message=reason_message,
+        client_ip=client_ip,
     )
     try:
         resp = _get_kavach_client().push_events([event])
@@ -1620,9 +1625,9 @@ async def kavach_evidence_export():
 
 @app.post("/kavach/events/preview", tags=["Cyber-Kavach"])
 @app.post("/qcg/kavach/events/preview", tags=["Cyber-Kavach"])
-async def kavach_preview_pqc_event(req: KavachPQCForwardRequest):
+async def kavach_preview_pqc_event(req: KavachPQCForwardRequest, request: Request):
     """Build a Canonical Security Event v1.0.0 locally without pushing to live Cyber-Kavach."""
-    from kavach_client import build_pqc_envelope_event
+    from kavach_client import build_pqc_envelope_event, resolve_client_ip
     try:
         event = build_pqc_envelope_event(
             envelope=req.envelope,
@@ -1630,7 +1635,8 @@ async def kavach_preview_pqc_event(req: KavachPQCForwardRequest):
             outcome_kind=req.outcome_kind,
             trace_id=req.trace_id,
             reason_message=req.reason_message,
-            client_ip=req.client_ip,
+            client_ip=resolve_client_ip(request, explicit_ip=req.client_ip),
+            extra_metadata=req.extra_metadata,
         )
         return {"events": [event], "baseline_events": []}
     except ValueError as exc:
@@ -1639,9 +1645,9 @@ async def kavach_preview_pqc_event(req: KavachPQCForwardRequest):
 
 @app.post("/kavach/events/push", tags=["Cyber-Kavach"])
 @app.post("/qcg/kavach/events/push", tags=["Cyber-Kavach"])
-async def kavach_push_pqc_event(req: KavachPQCForwardRequest):
+async def kavach_push_pqc_event(req: KavachPQCForwardRequest, request: Request):
     """Map a PQC/VAJRA result into Canonical Security Event v1.0.0 and push to Cyber-Kavach."""
-    from kavach_client import KavachClientError, build_pqc_envelope_event
+    from kavach_client import KavachClientError, build_pqc_envelope_event, resolve_client_ip
     try:
         event = build_pqc_envelope_event(
             envelope=req.envelope,
@@ -1649,7 +1655,8 @@ async def kavach_push_pqc_event(req: KavachPQCForwardRequest):
             outcome_kind=req.outcome_kind,
             trace_id=req.trace_id,
             reason_message=req.reason_message,
-            client_ip=req.client_ip,
+            client_ip=resolve_client_ip(request, explicit_ip=req.client_ip),
+            extra_metadata=req.extra_metadata,
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
@@ -1674,9 +1681,9 @@ async def kavach_push_batch(req: KavachBatchPushRequest):
 
 @app.post("/kavach/samachar/forward", tags=["Cyber-Kavach"])
 @app.post("/qcg/kavach/samachar/forward", tags=["Cyber-Kavach"])
-async def kavach_forward_samachar(req: KavachSamacharForwardRequest):
+async def kavach_forward_samachar(req: KavachSamacharForwardRequest, request: Request):
     """Map a Samachar signal into Canonical Security Event v1.0.0 and forward to Cyber-Kavach."""
-    from kavach_client import KavachClientError, build_samachar_signal_event
+    from kavach_client import KavachClientError, build_samachar_signal_event, resolve_client_ip
     pub_ts = req.published_at or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     event = build_samachar_signal_event(
         samachar_signal_id=req.samachar_signal_id,
@@ -1687,7 +1694,7 @@ async def kavach_forward_samachar(req: KavachSamacharForwardRequest):
         summary=req.summary,
         trace_id=req.trace_id,
         severity_status=req.severity_status,
-        client_ip=req.client_ip,
+        client_ip=resolve_client_ip(request, explicit_ip=req.client_ip),
     )
     try:
         resp = _get_kavach_client().push_events([event])

@@ -17,3 +17,10 @@ def mock_platform_capability_sdk():
         instance.invoke_capability.return_value = mock_result
         
         yield
+
+
+@pytest.fixture(autouse=True)
+def prevent_live_kavach_auto_push(monkeypatch):
+    """Ensure automated pytest runs never send synthetic events to live Cyber-Kavach."""
+    import config
+    monkeypatch.setattr(config, "KAVACH_AUTO_PUSH", False)

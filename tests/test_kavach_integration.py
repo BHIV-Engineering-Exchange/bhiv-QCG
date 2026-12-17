@@ -47,34 +47,42 @@ class TestCanonicalSecurityEventMapping:
         envelope = {
             "envelope_id": "env-test-001",
             "schema_version": "2.1.0-pqc-adapter",
-            "trace_id": "qsutra-trace-123",
+            "trace_id": "qsutra-e2e-trace-123",
             "execution_domain": "SOFTWARE_CRYPTOGRAPHY",
             "algorithm_id": "ML-DSA-65",
             "profile_id": "PQC-ML-DSA-65",
             "profile_version": "1.0.0",
+            "classification": "POST_QUANTUM",
             "public_key_id": "pk-dsa-01",
             "signature_type": "ML-DSA-65",
             "verification_outcome": "VERIFIED",
+            "canonical_digest": "d" * 64,
             "merkle_root": "a" * 64,
             "chain_hash": "b" * 64,
         }
-        event = build_pqc_envelope_event(envelope=envelope, outcome_kind="VERIFIED")
+        event = build_pqc_envelope_event(
+            envelope=envelope,
+            outcome_kind="VERIFIED",
+            extra_metadata={"e2e_check": True},
+        )
 
         assert event["schema_version"] == "1.0.0"
         assert event["source_system"] == "qcg"
-        assert event["trace_id"] == "qsutra-trace-123"
+        assert event["trace_id"] == "qsutra-e2e-trace-123"
         assert event["actor"]["actor_id"] == "svc_qcg"
         assert event["actor"]["actor_type"] == "service"
         assert event["actor"]["role"] == "service_agent"
         assert event["action"] == "verify"
         assert event["resource"]["resource_type"] == "crypto_envelope"
         assert event["resource"]["resource_id"] == "env-test-001"
-        assert event["resource"]["integrity_hash"] == "b" * 64
+        assert event["resource"]["integrity_hash"] == "d" * 64
         assert event["outcome"]["status"] == "SUCCESS"
         assert event["outcome"]["reason_code"] == "OPERATION_COMPLETED"
         assert event["metadata"]["crypto_mode"] == "SOFTWARE_CRYPTOGRAPHY"
         assert event["metadata"]["algorithm_id"] == "ML-DSA-65"
+        assert event["metadata"]["classification"] == "POST_QUANTUM"
         assert event["metadata"]["merkle_root"] == "a" * 64
+        assert event["metadata"]["e2e_check"] is True
         assert "client_ip" in event["metadata"]
 
     @pytest.mark.parametrize(
@@ -242,3 +250,31 @@ class TestQCGKavachWebRoutes:
         assert r_push.status_code == 200
         assert r_push.json()["status"] == "PUSHED"
         assert r_push.json()["kavach_response"]["events_received"] == 1
+
+    def test_client_ip_prefers_x_forwarded_for_and_server_ip_over_loopback(self, monkeypatch):
+        from kavach_client import resolve_client_ip
+
+        monkeypatch.setenv("QCG_SERVER_IP", "163.128.209.18")
+        client = TestClient(web_server.app)
+
+        # 1. Reverse-proxy X-Forwarded-For takes precedence
+        r_xff = client.post(
+            "/kavach/events/preview",
+            headers={"X-Forwarded-For": "203.0.113.42, 10.0.0.5"},
+            json={"envelope": {"envelope_id": "env-ip-1", "trace_id": "tr-ip-1"}},
+        )
+        assert r_xff.status_code == 200
+        assert r_xff.json()["events"][0]["metadata"]["client_ip"] == "203.0.113.42"
+
+        # 2. Loopback/testclient falls back to configured QCG_SERVER_IP (never 127.0.0.1)
+        r_srv = client.post(
+            "/kavach/events/preview",
+            json={"envelope": {"envelope_id": "env-ip-2", "trace_id": "tr-ip-2"}},
+        )
+        assert r_srv.status_code == 200
+        assert r_srv.json()["events"][0]["metadata"]["client_ip"] == "163.128.209.18"
+        assert resolve_client_ip(explicit_ip="127.0.0.1") == "163.128.209.18"
+
+        # 3. Full URL pasted into QCG_SERVER_IP normalizes cleanly to bare IP
+        monkeypatch.setenv("QCG_SERVER_IP", "http://163.128.209.18:8091")
+        assert resolve_client_ip() == "163.128.209.18"
