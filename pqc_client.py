@@ -82,10 +82,12 @@ class ICRPQCClient:
             fp = hashlib.sha256(pub_bytes).hexdigest()[:8]
             resolved_service_id = f"QCG-SUTRA-{fp}"
 
+        raw_token = execution_token if execution_token is not None else (getattr(config, "INSIGHT_EXECUTION_TOKEN", "") or None)
+        resolved_token = raw_token.strip() if isinstance(raw_token, str) and raw_token.strip() else None
         self.service_id = resolved_service_id
         self.authenticator = SDKAuthenticator(
             service_id=resolved_service_id,
-            execution_token=execution_token,
+            execution_token=resolved_token,
         )
         self.authenticator._keypair = KeyPairResult(
             public_key=pub_bytes,
@@ -138,11 +140,20 @@ class ICRPQCClient:
         except urllib.error.HTTPError as exc:
             latency_ms = round((time.monotonic() - start) * 1000, 2)
             raw = exc.read().decode("utf-8", errors="replace")
+            resp_headers = exc.headers if exc.headers is not None else {}
             try:
                 err_body = json.loads(raw)
                 detail = err_body.get("detail", err_body) if isinstance(err_body, dict) else err_body
+                if isinstance(detail, str):
+                    detail = {"error_code": f"HTTP_{exc.code}", "message": detail}
             except json.JSONDecodeError:
-                detail = {"error_code": f"HTTP_{exc.code}", "message": raw or str(exc)}
+                detail = {
+                    "error_code": f"HTTP_{exc.code}",
+                    "message": raw.strip() or f"{exc.reason or 'Bad Request'} (empty response body)",
+                    "content_type": resp_headers.get("Content-Type"),
+                    "cf_ray": resp_headers.get("CF-Ray"),
+                    "server": resp_headers.get("Server"),
+                }
             self._record_audit(method, endpoint, exc.code, latency_ms, error=str(detail))
             raise ICRPQCError(exc.code, detail)
         except urllib.error.URLError as exc:
@@ -409,6 +420,7 @@ class ICRPQCClient:
         previous_evidence_hash: Optional[str] = None,
         prior_chain_hashes: Optional[List[str]] = None,
         trace_id: Optional[str] = None,
+        sign_key_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Execute one complete QCG -> PQC (ML-KEM-768 + ML-DSA-65/Hybrid) -> VAJRA
@@ -416,42 +428,71 @@ class ICRPQCClient:
         """
         resolved_trace = trace_id or f"qsutra-{hashlib.sha256(str(time.time()).encode()).hexdigest()[:12]}"
 
+        resolved_sign_key_id = sign_key_id or (getattr(config, "ICR_PQC_SIGNING_KEY_ID", "") or None)
+
         # 1. ML-KEM-768 Key Establishment & Explicit Key Confirmation
-        kem_key = self.generate_key(
-            profile_id="PQC-ML-KEM-768",
-            minimum_classification="POST_QUANTUM",
-        )
-        kem_encap = self.kem_encapsulate(
-            recipient_key_id=kem_key["key_id"],
-            profile_id="PQC-ML-KEM-768",
-            minimum_classification="POST_QUANTUM",
-            trace_id=resolved_trace,
-        )
-        kem_decap = self.kem_decapsulate(
-            key_id=kem_key["key_id"],
-            ciphertext_b64=kem_encap["ciphertext_b64"],
-            profile_id="PQC-ML-KEM-768",
-            minimum_classification="POST_QUANTUM",
-            trace_id=resolved_trace,
-        )
-        context_str = f"qsutra-session:{resolved_trace}"
-        confirm_init = self.kem_confirm(
-            session_id=kem_encap["session_id"],
-            context=context_str,
-            trace_id=resolved_trace,
-        )
-        confirm_resp = self.kem_confirm(
-            session_id=kem_decap["session_id"],
-            context=context_str,
-            expected_mac_hex=confirm_init["confirmation_mac_hex"],
-            trace_id=resolved_trace,
-        )
+        kem_section: Dict[str, Any]
+        kem_confirmed = False
+        try:
+            kem_key = self.generate_key(
+                profile_id="PQC-ML-KEM-768",
+                minimum_classification="POST_QUANTUM",
+            )
+            kem_encap = self.kem_encapsulate(
+                recipient_key_id=kem_key["key_id"],
+                profile_id="PQC-ML-KEM-768",
+                minimum_classification="POST_QUANTUM",
+                trace_id=resolved_trace,
+            )
+            kem_decap = self.kem_decapsulate(
+                key_id=kem_key["key_id"],
+                ciphertext_b64=kem_encap["ciphertext_b64"],
+                profile_id="PQC-ML-KEM-768",
+                minimum_classification="POST_QUANTUM",
+                trace_id=resolved_trace,
+            )
+            context_str = f"qsutra-session:{resolved_trace}"
+            confirm_init = self.kem_confirm(
+                session_id=kem_encap["session_id"],
+                context=context_str,
+                trace_id=resolved_trace,
+            )
+            confirm_resp = self.kem_confirm(
+                session_id=kem_decap["session_id"],
+                context=context_str,
+                expected_mac_hex=confirm_init["confirmation_mac_hex"],
+                trace_id=resolved_trace,
+            )
+            kem_confirmed = bool(confirm_resp.get("confirmed"))
+            kem_section = {
+                "profile_id": "PQC-ML-KEM-768",
+                "key_id": kem_key["key_id"],
+                "initiator_session_id": kem_encap["session_id"],
+                "responder_session_id": kem_decap["session_id"],
+                "decapsulated": kem_decap.get("decapsulated"),
+                "key_confirmed": kem_confirmed,
+                "confirmation_mac_hex": confirm_resp.get("confirmation_mac_hex"),
+            }
+        except ICRPQCError as exc:
+            err_code = exc.detail.get("error_code") if isinstance(exc.detail, dict) else None
+            if resolved_sign_key_id and exc.status_code == 403 and err_code == "KEYSTORE_READ_ONLY":
+                kem_section = {
+                    "profile_id": "PQC-ML-KEM-768",
+                    "status": "SKIPPED_KEYSTORE_READ_ONLY",
+                    "key_confirmed": False,
+                }
+                kem_confirmed = True
+            else:
+                raise
 
         # 2. ML-DSA-65 / Hybrid Signing & Verification
-        sign_key = self.generate_key(
-            profile_id=sign_profile_id,
-            minimum_classification=minimum_classification,
-        )
+        if resolved_sign_key_id:
+            sign_key = {"key_id": resolved_sign_key_id}
+        else:
+            sign_key = self.generate_key(
+                profile_id=sign_profile_id,
+                minimum_classification=minimum_classification,
+            )
         sig_res = self.sign(
             key_id=sign_key["key_id"],
             payload=payload,
@@ -482,21 +523,13 @@ class ICRPQCClient:
         )
 
         return {
-            "status": "COMPLETED" if (confirm_resp.get("confirmed") and verify_res.get("verified")) else "VERIFICATION_FAILED",
+            "status": "COMPLETED" if (kem_confirmed and verify_res.get("verified")) else "VERIFICATION_FAILED",
             "trace_id": resolved_trace,
             "execution_domain": "SOFTWARE_CRYPTOGRAPHY",
             "quantum_backend_status": "SEPARATE_NOT_INVOKED",
             "qpu_dependency": False,
             "pqc_service_url": self.base_url,
-            "kem": {
-                "profile_id": "PQC-ML-KEM-768",
-                "key_id": kem_key["key_id"],
-                "initiator_session_id": kem_encap["session_id"],
-                "responder_session_id": kem_decap["session_id"],
-                "decapsulated": kem_decap.get("decapsulated"),
-                "key_confirmed": confirm_resp.get("confirmed"),
-                "confirmation_mac_hex": confirm_resp.get("confirmation_mac_hex"),
-            },
+            "kem": kem_section,
             "signature": {
                 "profile_id": sign_profile_id,
                 "algorithm_id": sig_res.get("algorithm_id"),

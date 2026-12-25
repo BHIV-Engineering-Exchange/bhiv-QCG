@@ -1,7 +1,25 @@
 __pycache__/
-*.pyc
+*.py[cod]
 *.pyo
-.env
 .pytest_cache/
-.qcg_gateway_key.pem
-.qcg_pqc_key.pem
+.venv/
+venv/
+
+# Secrets & environment files
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Runtime state, SQLite databases, and logs
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+evidence_ledger.json
+replay_registry.json
+replay_registry_persistent.json
+trust_registry_persistent.json
+logs/

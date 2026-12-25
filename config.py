@@ -146,6 +146,7 @@ ICR_PQC_API_URL: str                = _str("QCG_ICR_PQC_URL", "https://insight-c
 ICR_PQC_TIMEOUT_SECONDS: int        = _int("QCG_ICR_PQC_TIMEOUT_SECONDS", 25)
 ICR_PQC_ENABLED: bool               = _str("QCG_ICR_PQC_ENABLED", "true").lower() == "true"
 ICR_PQC_KEY_ID: str                 = _str("QCG_ICR_PQC_KEY_ID", "")
+ICR_PQC_SIGNING_KEY_ID: str         = ICR_PQC_KEY_ID
 
 # -- Cyber-Kavach Security & Posture Integration (Q-SUTRA) -------------------
 KAVACH_API_URL: str                 = _str("QCG_KAVACH_API_URL", "https://kavach.blackholeinfiverse.com")

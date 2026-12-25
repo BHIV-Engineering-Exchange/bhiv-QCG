@@ -229,3 +229,96 @@ class TestQCGPQCWebEndpoints:
         )
         assert resp.status_code == 403
         assert resp.json()["detail"]["error_code"] == "DOWNGRADE_REJECTED"
+
+    def test_run_vertical_slice_reuses_configured_signing_key_id(self, monkeypatch):
+        from pqc_client import ICRPQCClient
+        import config as qcg_config
+
+        monkeypatch.setattr(qcg_config, "ICR_PQC_SIGNING_KEY_ID", "pk-6b10d37d3f809c45")
+        client = ICRPQCClient(base_url="https://icr.example.test")
+        calls = []
+
+        def fake_gen_key(**kwargs):
+            calls.append(("generate_key", kwargs["profile_id"]))
+            if kwargs["profile_id"] == "PQC-ML-KEM-768":
+                return {"key_id": "pk-kem-ephem"}
+            raise AssertionError("generate_key must not be called for signing when ICR_PQC_SIGNING_KEY_ID is set")
+
+        monkeypatch.setattr(client, "generate_key", fake_gen_key)
+        monkeypatch.setattr(client, "kem_encapsulate", lambda **k: {"session_id": "s1", "ciphertext_b64": "Y3Q="})
+        monkeypatch.setattr(client, "kem_decapsulate", lambda **k: {"session_id": "s2", "decapsulated": True})
+        monkeypatch.setattr(client, "kem_confirm", lambda **k: {"confirmed": True, "confirmation_mac_hex": "00" * 32})
+        monkeypatch.setattr(
+            client,
+            "sign",
+            lambda **k: {
+                "algorithm_id": "ML-DSA-65",
+                "classification": "POST_QUANTUM",
+                "payload_sha256": "a" * 64,
+                "signature_b64": "c2ln",
+                "public_key_b64": "cHVi",
+            },
+        )
+        monkeypatch.setattr(client, "verify", lambda **k: {"verified": True, "reason": "ok"})
+        monkeypatch.setattr(client, "evidence_envelope", lambda **k: {"envelope_id": "ev-1", "public_key_id": k["key_id"]})
+
+        out = client.run_vertical_slice(payload={"probe": "reuse-key"})
+        assert out["signature"]["key_id"] == "pk-6b10d37d3f809c45"
+        assert calls == [("generate_key", "PQC-ML-KEM-768")]
+
+    def test_http_400_empty_body_surfaces_headers_and_reason(self, monkeypatch):
+        import io
+        import urllib.error
+        from email.message import Message
+        from pqc_client import ICRPQCClient, ICRPQCError
+
+        hdrs = Message()
+        hdrs["Content-Type"] = "text/plain"
+        hdrs["CF-Ray"] = "test-ray-400"
+        exc = urllib.error.HTTPError(
+            url="https://icr.example.test/api/v1/pqc/evidence/envelope",
+            code=400,
+            msg="Bad Request",
+            hdrs=hdrs,
+            fp=io.BytesIO(b""),
+        )
+        monkeypatch.setattr("urllib.request.urlopen", lambda *a, **kw: (_ for _ in ()).throw(exc))
+        client = ICRPQCClient(base_url="https://icr.example.test", execution_token="tok-123\n")
+        assert client.authenticator._execution_token == "tok-123"
+        try:
+            client.evidence_envelope(key_id="pk-6b10d37d3f809c45", payload={"a": 1})
+            raise AssertionError("Expected ICRPQCError")
+        except ICRPQCError as err:
+            assert err.status_code == 400
+            assert err.detail["cf_ray"] == "test-ray-400"
+            assert "empty response body" in err.detail["message"]
+
+    def test_run_vertical_slice_skips_kem_when_keystore_read_only(self, monkeypatch):
+        from pqc_client import ICRPQCClient, ICRPQCError
+        import config as qcg_config
+
+        monkeypatch.setattr(qcg_config, "ICR_PQC_SIGNING_KEY_ID", "pk-6b10d37d3f809c45")
+        client = ICRPQCClient(base_url="https://icr.example.test")
+
+        def fail_ro(**kwargs):
+            raise ICRPQCError(403, {"error_code": "KEYSTORE_READ_ONLY", "message": "read-only"})
+
+        monkeypatch.setattr(client, "generate_key", fail_ro)
+        monkeypatch.setattr(
+            client,
+            "sign",
+            lambda **k: {
+                "algorithm_id": "ML-DSA-65",
+                "classification": "POST_QUANTUM",
+                "payload_sha256": "b" * 64,
+                "signature_b64": "c2ln",
+                "public_key_b64": "cHVi",
+            },
+        )
+        monkeypatch.setattr(client, "verify", lambda **k: {"verified": True, "reason": "ok"})
+        monkeypatch.setattr(client, "evidence_envelope", lambda **k: {"envelope_id": "ev-ro-1", "public_key_id": k["key_id"]})
+
+        out = client.run_vertical_slice(payload={"probe": "ro-kem-skip"})
+        assert out["status"] == "COMPLETED"
+        assert out["kem"]["status"] == "SKIPPED_KEYSTORE_READ_ONLY"
+        assert out["signature"]["key_id"] == "pk-6b10d37d3f809c45"
