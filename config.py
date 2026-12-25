@@ -145,6 +145,7 @@ TELEMETRY_AUTH_REQUIRED: bool       = _str("QCG_TELEMETRY_AUTH_REQUIRED", "false
 ICR_PQC_API_URL: str                = _str("QCG_ICR_PQC_URL", "https://insight-constitutional-runtime.onrender.com")
 ICR_PQC_TIMEOUT_SECONDS: int        = _int("QCG_ICR_PQC_TIMEOUT_SECONDS", 25)
 ICR_PQC_ENABLED: bool               = _str("QCG_ICR_PQC_ENABLED", "true").lower() == "true"
+ICR_PQC_KEY_ID: str                 = _str("QCG_ICR_PQC_KEY_ID", "")
 
 # -- Cyber-Kavach Security & Posture Integration (Q-SUTRA) -------------------
 KAVACH_API_URL: str                 = _str("QCG_KAVACH_API_URL", "https://kavach.blackholeinfiverse.com")
