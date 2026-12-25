@@ -148,6 +148,7 @@ class VajraClient:
         resolved_url = base_url or getattr(config, "VAJRA_API_URL", "https://vajra.blackholeinfiverse.com")
         self.base_url = resolved_url.rstrip("/")
         self.timeout = timeout if timeout is not None else getattr(config, "VAJRA_TIMEOUT_SECONDS", 15)
+        self._tantra_secret_explicit = tantra_secret is not None
         self.tantra_secret = (
             tantra_secret if tantra_secret is not None else getattr(config, "VAJRA_TANTRA_SECRET", "")
         )
@@ -252,7 +253,11 @@ class VajraClient:
         Fails closed cleanly when VAJRA_TANTRA_SECRET is unset unless
         allow_unauthenticated=True is passed explicitly to test 401 rejection.
         """
-        secret = self.tantra_secret or getattr(config, "VAJRA_TANTRA_SECRET", "")
+        secret = (
+            self.tantra_secret
+            if getattr(self, "_tantra_secret_explicit", False)
+            else (self.tantra_secret or getattr(config, "VAJRA_TANTRA_SECRET", ""))
+        )
         if not secret and not allow_unauthenticated:
             return VajraProvenanceResponse(
                 status="REQUIRES_EXTERNAL_ACCESS",
@@ -300,7 +305,11 @@ class VajraClient:
         query = urllib.parse.urlencode({"trace_id": trace_id}) if trace_id else ""
         endpoint = f"/api/replay/equality?{query}" if query else "/api/replay/equality"
         headers: Dict[str, str] = {}
-        secret = self.tantra_secret or getattr(config, "VAJRA_TANTRA_SECRET", "")
+        secret = (
+            self.tantra_secret
+            if getattr(self, "_tantra_secret_explicit", False)
+            else (self.tantra_secret or getattr(config, "VAJRA_TANTRA_SECRET", ""))
+        )
         if secret:
             headers["Authorization"] = f"Bearer {secret}"
         status_code, body, _, err = self._request("GET", endpoint, headers=headers or None)

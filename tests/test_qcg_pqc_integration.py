@@ -322,3 +322,130 @@ class TestQCGPQCWebEndpoints:
         assert out["status"] == "COMPLETED"
         assert out["kem"]["status"] == "SKIPPED_KEYSTORE_READ_ONLY"
         assert out["signature"]["key_id"] == "pk-6b10d37d3f809c45"
+
+    def test_http_429_cloudflare_challenge_triggers_cooldown_and_hides_html(self, monkeypatch):
+        import io
+        import urllib.error
+        from email.message import Message
+        from pqc_client import ICRPQCClient, ICRPQCError
+
+        calls = {"count": 0}
+
+        def fake_urlopen(*args, **kwargs):
+            calls["count"] += 1
+            hdrs = Message()
+            hdrs["Content-Type"] = "text/html; charset=UTF-8"
+            hdrs["CF-Ray"] = "cf-ray-429"
+            hdrs["Cf-Mitigated"] = "challenge"
+            hdrs["Retry-After"] = "45"
+            hdrs["Server"] = "cloudflare"
+            raise urllib.error.HTTPError(
+                url="https://icr.example.test/api/v1/pqc/health",
+                code=429,
+                msg="Too Many Requests",
+                hdrs=hdrs,
+                fp=io.BytesIO(b"<!DOCTYPE html><html><title>Just a moment...</title></html>"),
+            )
+
+        monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+        client = ICRPQCClient(base_url="https://icr.example.test")
+
+        try:
+            client.health()
+            raise AssertionError("Expected ICRPQCError")
+        except ICRPQCError as err:
+            assert err.status_code == 429
+            assert err.detail["error_code"] == "PQC_UPSTREAM_CHALLENGE"
+            assert err.detail["cf_mitigated"] == "challenge"
+            assert err.detail["cf_ray"] == "cf-ray-429"
+            assert err.detail["retry_after"] == 45.0
+            assert "<html" not in err.detail["message"].lower()
+
+        # Second call during cooldown must fail closed without hitting urlopen again
+        try:
+            client.health()
+            raise AssertionError("Expected cooldown ICRPQCError")
+        except ICRPQCError as err2:
+            assert err2.status_code == 503
+            assert err2.detail["error_code"] == "PQC_UPSTREAM_CHALLENGE"
+            assert calls["count"] == 1
+
+    def test_http_429_json_and_secret_redaction_and_recovery(self, monkeypatch):
+        import io
+        import json
+        import urllib.error
+        from email.message import Message
+        from pqc_client import ICRPQCClient, ICRPQCError
+
+        state = {"mode": "429"}
+
+        class _OkResp:
+            def getcode(self):
+                return 200
+
+            def read(self):
+                return json.dumps({"status": "UP"}).encode("utf-8")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake_urlopen(*args, **kwargs):
+            if state["mode"] == "429":
+                hdrs = Message()
+                hdrs["Content-Type"] = "application/json"
+                hdrs["Retry-After"] = "12"
+                raise urllib.error.HTTPError(
+                    url="https://icr.example.test/api/v1/pqc/health",
+                    code=429,
+                    msg="Too Many Requests",
+                    hdrs=hdrs,
+                    fp=io.BytesIO(b'{"detail":{"error_code":"RATE_LIMIT","message":"Bearer super-secret-tok rejected"}}'),
+                )
+            if state["mode"] == "timeout":
+                raise TimeoutError("timed out")
+            return _OkResp()
+
+        monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+        client = ICRPQCClient(base_url="https://icr.example.test", execution_token="super-secret-tok")
+
+        try:
+            client.health()
+            raise AssertionError("Expected 429")
+        except ICRPQCError as err:
+            assert err.status_code == 429
+            assert err.detail["retry_after"] == 12.0
+            assert "super-secret-tok" not in err.detail["message"]
+
+        # Simulate cooldown expiry and timeout -> 504
+        client._cooldown_until = 0.0
+        state["mode"] = "timeout"
+        try:
+            client.health()
+            raise AssertionError("Expected 504")
+        except ICRPQCError as err:
+            assert err.status_code == 504
+            assert err.detail["error_code"] == "PQC_PROVIDER_TIMEOUT"
+
+        # Recovery -> 200
+        state["mode"] = "ok"
+        assert client.health()["status"] == "UP"
+
+    def test_vajra_client_explicit_empty_secret_stays_unauthenticated(self, monkeypatch):
+        from vajra_client import VajraClient
+        import config as qcg_config
+
+        monkeypatch.setattr(qcg_config, "VAJRA_TANTRA_SECRET", "configured-secret-should-not-leak")
+        client = VajraClient(tantra_secret="")
+        captured = {}
+
+        def fake_req(method, endpoint, body=None, headers=None):
+            captured["headers"] = headers or {}
+            return 401, {"error": "UNAUTHORIZED"}, 1.0, None
+
+        monkeypatch.setattr(client, "_request", fake_req)
+        res = client.record_provenance({"trace_id": "t1"}, allow_unauthenticated=True)
+        assert res.http_status == 401
+        assert "Authorization" not in captured["headers"]

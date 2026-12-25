@@ -30,6 +30,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import time
 import urllib.error
 import urllib.request
@@ -42,6 +43,30 @@ from quantum_trust_provider import TRUST_CLASSICAL, KeyPairResult
 from sdk_auth import SDKAuthenticator
 
 logger = logging.getLogger("qcg.pqc_client")
+
+
+def _redact_secrets(text: str, *secrets: Optional[str]) -> str:
+    """Redact Bearer tokens and explicit secret values from error strings."""
+    if not text:
+        return text
+    cleaned = re.sub(r"(?i)Bearer\s+[A-Za-z0-9\-._~+/]+=*", "Bearer ***REDACTED***", text)
+    for sec in secrets:
+        if sec and len(sec) >= 4:
+            cleaned = cleaned.replace(sec, "***REDACTED***")
+    return cleaned
+
+
+def _parse_retry_after(value: Optional[str]) -> Optional[float]:
+    """Parse numeric Retry-After header seconds, clamped to [0, 300]."""
+    if not value:
+        return None
+    try:
+        secs = float(str(value).strip())
+        if secs < 0:
+            return 0.0
+        return min(secs, 300.0)
+    except (TypeError, ValueError):
+        return None
 
 
 class ICRPQCError(Exception):
@@ -96,6 +121,8 @@ class ICRPQCClient:
             trust_level=TRUST_CLASSICAL,
         )
         self.audit_log: List[Dict[str, Any]] = []
+        self._cooldown_until: float = 0.0
+        self._cooldown_detail: Optional[Dict[str, Any]] = None
 
     def _request(
         self,
@@ -115,6 +142,21 @@ class ICRPQCClient:
                 },
             )
 
+        now_mono = time.monotonic()
+        if self._cooldown_until > now_mono:
+            remaining = round(self._cooldown_until - now_mono, 2)
+            base_detail = dict(self._cooldown_detail or {})
+            detail = {
+                "error_code": base_detail.get("error_code", "PQC_UPSTREAM_COOLDOWN"),
+                "message": f"ICR PQC upstream in cooldown ({remaining}s remaining) after edge/rate-limit response.",
+                "retry_after": remaining,
+                "upstream_error_code": base_detail.get("error_code"),
+                "cf_ray": base_detail.get("cf_ray"),
+                "execution_domain": "SOFTWARE_CRYPTOGRAPHY",
+            }
+            self._record_audit(method, endpoint, 503, 0.0, error=detail["message"])
+            raise ICRPQCError(503, detail)
+
         url = f"{self.base_url}{endpoint}"
         headers: Dict[str, str] = {"User-Agent": "BHIV-QCG-Studio/2.0.0"}
         data_bytes: Optional[bytes] = None
@@ -129,32 +171,70 @@ class ICRPQCClient:
 
         req = urllib.request.Request(url, data=data_bytes, headers=headers, method=method)
         start = time.monotonic()
+        exec_token = getattr(self.authenticator, "_execution_token", None)
 
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 latency_ms = round((time.monotonic() - start) * 1000, 2)
                 raw = resp.read().decode("utf-8", errors="replace")
                 parsed = json.loads(raw) if raw else {}
+                self._cooldown_until = 0.0
+                self._cooldown_detail = None
                 self._record_audit(method, endpoint, resp.getcode(), latency_ms)
                 return parsed
         except urllib.error.HTTPError as exc:
             latency_ms = round((time.monotonic() - start) * 1000, 2)
             raw = exc.read().decode("utf-8", errors="replace")
             resp_headers = exc.headers if exc.headers is not None else {}
-            try:
-                err_body = json.loads(raw)
-                detail = err_body.get("detail", err_body) if isinstance(err_body, dict) else err_body
-                if isinstance(detail, str):
-                    detail = {"error_code": f"HTTP_{exc.code}", "message": detail}
-            except json.JSONDecodeError:
+            cf_mitigated = resp_headers.get("Cf-Mitigated")
+            cf_ray = resp_headers.get("CF-Ray")
+            retry_after = _parse_retry_after(resp_headers.get("Retry-After"))
+            raw_lower = raw.lower()
+            is_cf_challenge = exc.code in (403, 429) and (
+                (cf_mitigated and "challenge" in cf_mitigated.lower())
+                or "just a moment" in raw_lower
+                or "challenges.cloudflare.com" in raw_lower
+            )
+
+            if is_cf_challenge:
+                cooldown = retry_after if retry_after is not None else 60.0
                 detail = {
-                    "error_code": f"HTTP_{exc.code}",
-                    "message": raw.strip() or f"{exc.reason or 'Bad Request'} (empty response body)",
+                    "error_code": "PQC_UPSTREAM_CHALLENGE",
+                    "message": "Upstream ICR edge returned a Cloudflare challenge; machine-to-machine request blocked.",
                     "content_type": resp_headers.get("Content-Type"),
-                    "cf_ray": resp_headers.get("CF-Ray"),
+                    "cf_ray": cf_ray,
+                    "cf_mitigated": cf_mitigated or "challenge",
+                    "retry_after": cooldown,
                     "server": resp_headers.get("Server"),
+                    "execution_domain": "SOFTWARE_CRYPTOGRAPHY",
                 }
-            self._record_audit(method, endpoint, exc.code, latency_ms, error=str(detail))
+                self._cooldown_until = time.monotonic() + cooldown
+                self._cooldown_detail = detail
+            else:
+                try:
+                    err_body = json.loads(raw)
+                    detail = err_body.get("detail", err_body) if isinstance(err_body, dict) else err_body
+                    if isinstance(detail, str):
+                        detail = {"error_code": f"HTTP_{exc.code}", "message": detail}
+                except json.JSONDecodeError:
+                    detail = {
+                        "error_code": "PQC_RATE_LIMITED" if exc.code == 429 else f"HTTP_{exc.code}",
+                        "message": raw.strip() or f"{exc.reason or 'Bad Request'} (empty response body)",
+                        "content_type": resp_headers.get("Content-Type"),
+                        "cf_ray": cf_ray,
+                        "server": resp_headers.get("Server"),
+                    }
+                if isinstance(detail, dict):
+                    if retry_after is not None:
+                        detail.setdefault("retry_after", retry_after)
+                    if exc.code == 429:
+                        detail.setdefault("error_code", "PQC_RATE_LIMITED")
+                        cooldown = retry_after if retry_after is not None else 30.0
+                        self._cooldown_until = time.monotonic() + cooldown
+                        self._cooldown_detail = detail
+                    if isinstance(detail.get("message"), str):
+                        detail["message"] = _redact_secrets(detail["message"], exec_token)
+            self._record_audit(method, endpoint, exc.code, latency_ms, error=_redact_secrets(str(detail), exec_token))
             raise ICRPQCError(exc.code, detail)
         except urllib.error.URLError as exc:
             latency_ms = round((time.monotonic() - start) * 1000, 2)
