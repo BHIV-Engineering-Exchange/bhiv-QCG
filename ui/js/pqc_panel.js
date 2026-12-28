@@ -21,15 +21,21 @@ const PQCPanel = {
         this.refreshHealth();
     },
 
-    async refreshHealth() {
+    async refreshHealth(attempt = 1) {
         const badge = document.getElementById("pqc-health-badge");
         const algoList = document.getElementById("pqc-algo-status");
         if (!badge) return;
 
         try {
             const h = await QCG_API.getPQCHealth();
-            badge.textContent = `ICR PQC: ${h.status} (${h.library || "cryptography"})`;
-            badge.className = "px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-950 text-emerald-300 border border-emerald-800";
+            const status = String(h.status || "UNKNOWN").toUpperCase();
+            if (status === "UP" || status === "AVAILABLE" || status === "HEALTHY") {
+                badge.textContent = `ICR PQC: ${status} (${h.library || "cryptography"})`;
+                badge.className = "px-2 py-0.5 rounded text-[10px] font-mono bg-emerald-950 text-emerald-300 border border-emerald-800";
+            } else {
+                badge.textContent = `ICR PQC: DEGRADED (${status})`;
+                badge.className = "px-2 py-0.5 rounded text-[10px] font-mono bg-amber-950 text-amber-300 border border-amber-800";
+            }
             if (algoList && h.algorithms) {
                 algoList.innerHTML = Object.entries(h.algorithms).map(([alg, st]) => {
                     const cls = st === "AVAILABLE" ? "text-emerald-300 bg-emerald-950/60 border-emerald-800/60"
@@ -39,10 +45,17 @@ const PQCPanel = {
                 }).join("");
             }
         } catch (err) {
-            badge.textContent = "ICR PQC: UNREACHABLE";
+            const msg = String(err && err.message ? err.message : "Unknown error");
+            const isRateLimited = msg.includes("429") || msg.toLowerCase().includes("rate");
+            const isUnauth = msg.includes("401") || msg.includes("403");
+            const label = isRateLimited ? "RATE_LIMITED" : isUnauth ? "UNAUTHORIZED" : "UNREACHABLE";
+            badge.textContent = `ICR PQC: ${label}`;
             badge.className = "px-2 py-0.5 rounded text-[10px] font-mono bg-rose-950 text-rose-300 border border-rose-800";
             if (algoList) {
-                algoList.innerHTML = `<span class="text-[10px] text-rose-300 font-mono">Provider unavailable: ${err.message} (No silent classical fallback)</span>`;
+                algoList.innerHTML = `<span class="text-[10px] text-rose-300 font-mono">Provider ${label.toLowerCase()}: ${msg} (No silent classical fallback)</span>`;
+            }
+            if (attempt < 2 && !isUnauth) {
+                setTimeout(() => this.refreshHealth(attempt + 1), 3500);
             }
         }
     },
