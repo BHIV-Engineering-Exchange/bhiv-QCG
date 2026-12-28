@@ -319,8 +319,9 @@ class TestQCGPQCWebEndpoints:
         monkeypatch.setattr(client, "evidence_envelope", lambda **k: {"envelope_id": "ev-ro-1", "public_key_id": k["key_id"]})
 
         out = client.run_vertical_slice(payload={"probe": "ro-kem-skip"})
-        assert out["status"] == "COMPLETED"
+        assert out["status"] == "PARTIAL"
         assert out["kem"]["status"] == "SKIPPED_KEYSTORE_READ_ONLY"
+        assert out["kem"]["key_confirmed"] is False
         assert out["signature"]["key_id"] == "pk-6b10d37d3f809c45"
 
     def test_http_429_cloudflare_challenge_triggers_cooldown_and_hides_html(self, monkeypatch):
@@ -449,3 +450,57 @@ class TestQCGPQCWebEndpoints:
         res = client.record_provenance({"trace_id": "t1"}, allow_unauthenticated=True)
         assert res.http_status == 401
         assert "Authorization" not in captured["headers"]
+
+    def test_retry_after_http_date_malformed_urlerror_and_concurrency(self, monkeypatch):
+        import concurrent.futures
+        import io
+        import urllib.error
+        from datetime import datetime, timedelta, timezone
+        from email.message import Message
+        from email.utils import format_datetime
+        from pqc_client import ICRPQCClient, ICRPQCError, _parse_retry_after
+
+        future_dt = format_datetime(datetime.now(timezone.utc) + timedelta(seconds=25), usegmt=True)
+        parsed = _parse_retry_after(future_dt)
+        assert parsed is not None and 15.0 <= parsed <= 30.0
+        assert _parse_retry_after("not-a-date-or-number") is None
+
+        # Concurrent 429 challenge calls should trip cooldown cleanly without throwing lock/race errors
+        def fake_urlopen_429(*args, **kwargs):
+            hdrs = Message()
+            hdrs["Cf-Mitigated"] = "challenge"
+            hdrs["Retry-After"] = future_dt
+            raise urllib.error.HTTPError(
+                url="https://icr.example.test/api/v1/pqc/health",
+                code=429,
+                msg="Too Many Requests",
+                hdrs=hdrs,
+                fp=io.BytesIO(b"<html>Just a moment...</html>"),
+            )
+
+        monkeypatch.setattr("urllib.request.urlopen", fake_urlopen_429)
+        client = ICRPQCClient(base_url="https://icr.example.test")
+
+        def hit():
+            try:
+                client.health()
+            except ICRPQCError as exc:
+                return exc.status_code, exc.detail.get("error_code")
+            return 200, "OK"
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            outcomes = list(pool.map(lambda _: hit(), range(6)))
+        assert all(code in (429, 503) and err == "PQC_UPSTREAM_CHALLENGE" for code, err in outcomes)
+
+        # Reset cooldown and verify URLError (DNS/network) -> 503 PQC_PROVIDER_UNAVAILABLE
+        client._cooldown_until = 0.0
+        monkeypatch.setattr(
+            "urllib.request.urlopen",
+            lambda *a, **kw: (_ for _ in ()).throw(urllib.error.URLError("DNS resolution failed")),
+        )
+        try:
+            client.health()
+            raise AssertionError("Expected URLError -> 503")
+        except ICRPQCError as err:
+            assert err.status_code == 503
+            assert err.detail["error_code"] == "PQC_PROVIDER_UNAVAILABLE"

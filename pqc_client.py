@@ -31,10 +31,12 @@ import json
 import logging
 import os
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any, Dict, List, Optional
 
 import config
@@ -57,15 +59,26 @@ def _redact_secrets(text: str, *secrets: Optional[str]) -> str:
 
 
 def _parse_retry_after(value: Optional[str]) -> Optional[float]:
-    """Parse numeric Retry-After header seconds, clamped to [0, 300]."""
+    """Parse Retry-After header (seconds or HTTP-date), clamped to [0, 300]."""
     if not value:
         return None
+    raw = str(value).strip()
     try:
-        secs = float(str(value).strip())
+        secs = float(raw)
         if secs < 0:
             return 0.0
         return min(secs, 300.0)
     except (TypeError, ValueError):
+        pass
+    try:
+        dt = parsedate_to_datetime(raw)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        delta = (dt - datetime.now(timezone.utc)).total_seconds()
+        if delta < 0:
+            return 0.0
+        return min(delta, 300.0)
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -121,6 +134,7 @@ class ICRPQCClient:
             trust_level=TRUST_CLASSICAL,
         )
         self.audit_log: List[Dict[str, Any]] = []
+        self._lock = threading.Lock()
         self._cooldown_until: float = 0.0
         self._cooldown_detail: Optional[Dict[str, Any]] = None
 
@@ -143,9 +157,14 @@ class ICRPQCClient:
             )
 
         now_mono = time.monotonic()
-        if self._cooldown_until > now_mono:
-            remaining = round(self._cooldown_until - now_mono, 2)
-            base_detail = dict(self._cooldown_detail or {})
+        with self._lock:
+            if self._cooldown_until > now_mono:
+                remaining = round(self._cooldown_until - now_mono, 2)
+                base_detail = dict(self._cooldown_detail or {})
+            else:
+                remaining = 0.0
+                base_detail = {}
+        if remaining > 0.0:
             detail = {
                 "error_code": base_detail.get("error_code", "PQC_UPSTREAM_COOLDOWN"),
                 "message": f"ICR PQC upstream in cooldown ({remaining}s remaining) after edge/rate-limit response.",
@@ -178,8 +197,9 @@ class ICRPQCClient:
                 latency_ms = round((time.monotonic() - start) * 1000, 2)
                 raw = resp.read().decode("utf-8", errors="replace")
                 parsed = json.loads(raw) if raw else {}
-                self._cooldown_until = 0.0
-                self._cooldown_detail = None
+                with self._lock:
+                    self._cooldown_until = 0.0
+                    self._cooldown_detail = None
                 self._record_audit(method, endpoint, resp.getcode(), latency_ms)
                 return parsed
         except urllib.error.HTTPError as exc:
@@ -208,8 +228,9 @@ class ICRPQCClient:
                     "server": resp_headers.get("Server"),
                     "execution_domain": "SOFTWARE_CRYPTOGRAPHY",
                 }
-                self._cooldown_until = time.monotonic() + cooldown
-                self._cooldown_detail = detail
+                with self._lock:
+                    self._cooldown_until = time.monotonic() + cooldown
+                    self._cooldown_detail = detail
             else:
                 try:
                     err_body = json.loads(raw)
@@ -501,6 +522,7 @@ class ICRPQCClient:
         prior_chain_hashes: Optional[List[str]] = None,
         trace_id: Optional[str] = None,
         sign_key_id: Optional[str] = None,
+        kem_key_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Execute one complete QCG -> PQC (ML-KEM-768 + ML-DSA-65/Hybrid) -> VAJRA
@@ -509,15 +531,21 @@ class ICRPQCClient:
         resolved_trace = trace_id or f"qsutra-{hashlib.sha256(str(time.time()).encode()).hexdigest()[:12]}"
 
         resolved_sign_key_id = sign_key_id or (getattr(config, "ICR_PQC_SIGNING_KEY_ID", "") or None)
+        resolved_kem_key_id = kem_key_id or (getattr(config, "ICR_PQC_KEM_KEY_ID", "") or None)
 
         # 1. ML-KEM-768 Key Establishment & Explicit Key Confirmation
         kem_section: Dict[str, Any]
         kem_confirmed = False
         try:
-            kem_key = self.generate_key(
-                profile_id="PQC-ML-KEM-768",
-                minimum_classification="POST_QUANTUM",
-            )
+            if resolved_kem_key_id:
+                kem_key = {"key_id": resolved_kem_key_id}
+                kem_key_source = "CONFIGURED_PERSISTENT_KEY"
+            else:
+                kem_key = self.generate_key(
+                    profile_id="PQC-ML-KEM-768",
+                    minimum_classification="POST_QUANTUM",
+                )
+                kem_key_source = "GENERATED_SESSION_KEY"
             kem_encap = self.kem_encapsulate(
                 recipient_key_id=kem_key["key_id"],
                 profile_id="PQC-ML-KEM-768",
@@ -546,6 +574,8 @@ class ICRPQCClient:
             kem_confirmed = bool(confirm_resp.get("confirmed"))
             kem_section = {
                 "profile_id": "PQC-ML-KEM-768",
+                "status": "CONFIRMED" if kem_confirmed else "FAILED",
+                "key_source": kem_key_source,
                 "key_id": kem_key["key_id"],
                 "initiator_session_id": kem_encap["session_id"],
                 "responder_session_id": kem_decap["session_id"],
@@ -555,13 +585,14 @@ class ICRPQCClient:
             }
         except ICRPQCError as exc:
             err_code = exc.detail.get("error_code") if isinstance(exc.detail, dict) else None
-            if resolved_sign_key_id and exc.status_code == 403 and err_code == "KEYSTORE_READ_ONLY":
+            if (not resolved_kem_key_id) and exc.status_code == 403 and err_code == "KEYSTORE_READ_ONLY":
                 kem_section = {
                     "profile_id": "PQC-ML-KEM-768",
                     "status": "SKIPPED_KEYSTORE_READ_ONLY",
                     "key_confirmed": False,
+                    "reason": "QCG_ICR_PQC_KEM_KEY_ID is not configured and ICR keystore is read-only",
                 }
-                kem_confirmed = True
+                kem_confirmed = False
             else:
                 raise
 
@@ -602,8 +633,15 @@ class ICRPQCClient:
             trace_id=resolved_trace,
         )
 
+        if kem_confirmed and verify_res.get("verified"):
+            workflow_status = "COMPLETED"
+        elif kem_section.get("status") == "SKIPPED_KEYSTORE_READ_ONLY" and verify_res.get("verified"):
+            workflow_status = "PARTIAL"
+        else:
+            workflow_status = "VERIFICATION_FAILED"
+
         return {
-            "status": "COMPLETED" if (kem_confirmed and verify_res.get("verified")) else "VERIFICATION_FAILED",
+            "status": workflow_status,
             "trace_id": resolved_trace,
             "execution_domain": "SOFTWARE_CRYPTOGRAPHY",
             "quantum_backend_status": "SEPARATE_NOT_INVOKED",

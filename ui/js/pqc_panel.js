@@ -106,11 +106,19 @@ const PQCPanel = {
                 ? `ML-KEM-768 confirmed (true)`
                 : res.kem?.status === "SKIPPED_KEYSTORE_READ_ONLY"
                     ? "ML-KEM-768 skipped (read-only keystore)"
-                    : `ML-KEM-768 confirmed (${res.kem?.key_confirmed})`;
-            this.setStatus(
-                `PASS: ${kemStatusText}, ${res.signature?.algorithm_id} verified (${res.signature?.verified}), VAJRA Envelope ${res.vajra_envelope?.envelope_id} created.`,
-                "pass"
-            );
+                    : `ML-KEM-768 ${res.kem?.status || "failed"} (${res.kem?.key_confirmed})`;
+            const fullPass = res.status === "COMPLETED" && Boolean(res.kem?.key_confirmed) && Boolean(res.signature?.verified);
+            if (fullPass) {
+                this.setStatus(
+                    `PASS: ${kemStatusText}, ${res.signature?.algorithm_id} verified (${res.signature?.verified}), VAJRA Envelope ${res.vajra_envelope?.envelope_id} created.`,
+                    "pass"
+                );
+            } else {
+                this.setStatus(
+                    `${res.status || "PARTIAL"}: ${kemStatusText}, ${res.signature?.algorithm_id} verified (${res.signature?.verified}), VAJRA Envelope ${res.vajra_envelope?.envelope_id || "NONE"} created.`,
+                    res.signature?.verified ? "warn" : "fail"
+                );
+            }
             const tamperBtn = document.getElementById("pqc-tamper-btn");
             const exportBtn = document.getElementById("pqc-export-btn");
             if (tamperBtn) tamperBtn.disabled = false;
@@ -131,11 +139,15 @@ const PQCPanel = {
             document.getElementById("pqc-res-qpu").textContent = res.quantum_backend_status || "SEPARATE_NOT_INVOKED";
             const kemEl = document.getElementById("pqc-res-kem");
             if (kemEl) {
+                const kemStatus = String(res.kem?.status || "").toUpperCase();
                 if (res.kem?.key_confirmed) {
-                    kemEl.textContent = `CONFIRMED (${res.kem.profile_id})`;
+                    kemEl.textContent = `CONFIRMED (${res.kem.profile_id || "PQC-ML-KEM-768"})`;
                     kemEl.className = "text-emerald-300 font-bold truncate";
-                } else if (res.kem?.status === "SKIPPED_KEYSTORE_READ_ONLY") {
+                } else if (kemStatus === "SKIPPED_KEYSTORE_READ_ONLY") {
                     kemEl.textContent = "SKIPPED (READ-ONLY KEYSTORE)";
+                    kemEl.className = "text-amber-300 font-bold truncate";
+                } else if (["KEY_NOT_CONFIGURED", "UNAUTHORIZED", "UNAVAILABLE"].includes(kemStatus)) {
+                    kemEl.textContent = kemStatus;
                     kemEl.className = "text-amber-300 font-bold truncate";
                 } else {
                     kemEl.textContent = "FAILED";
