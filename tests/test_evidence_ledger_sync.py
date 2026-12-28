@@ -54,3 +54,40 @@ def test_two_workers_append_synced_and_sync_from_disk(tmp_path):
     assert len(worker_a._records) == 2
     assert [r.trace_id for r in worker_a._records] == [trace_a, trace_b]
     assert worker_a.verify_chain() is True
+
+
+def test_reentrant_persistence_lock_does_not_deadlock_fcntl(tmp_path, monkeypatch):
+    import evidence_ledger as el
+
+    flock_state = {"locked": False, "ex_calls": 0}
+
+    class FakeFcntl:
+        LOCK_EX = 2
+        LOCK_UN = 8
+
+        @staticmethod
+        def flock(fd, op):
+            if op == FakeFcntl.LOCK_EX:
+                if flock_state["locked"]:
+                    raise RuntimeError("Deadlock: nested fcntl.flock(LOCK_EX) attempted!")
+                flock_state["locked"] = True
+                flock_state["ex_calls"] += 1
+            elif op == FakeFcntl.LOCK_UN:
+                flock_state["locked"] = False
+
+    monkeypatch.setattr(el, "fcntl", FakeFcntl)
+    ledger = el.EvidenceLedger(persistence_path=str(tmp_path / "evidence_ledger.json"))
+    rec, snap = ledger.append_synced(
+        execution_id="exec-fcntl-001",
+        trace_id="11112222-3333-4444-5555-666677778888",
+        producer_identity="qiskit-aer-local",
+        runtime_identity="HYBRID_RUNTIME_v1",
+        governance_identity="QCG_GOVERNANCE",
+        execution_status="LOCAL",
+        runtime_hash=hashlib.sha256(b"res").hexdigest(),
+        execution_hash=hashlib.sha256(b"exec").hexdigest(),
+    )
+    assert snap.sequence_length == 1
+    assert rec.execution_id == "exec-fcntl-001"
+    assert flock_state["ex_calls"] == 1
+    assert flock_state["locked"] is False

@@ -19,6 +19,7 @@ from execution_record import ExecutionRecord
 
 logger = logging.getLogger("qcg.evidence_ledger")
 _LEDGER_THREAD_LOCK = threading.RLock()
+_LEDGER_LOCK_DEPTH = threading.local()
 
 
 @dataclass(frozen=True)
@@ -66,14 +67,27 @@ class EvidenceLedger:
             if not self._persistence_path or fcntl is None:
                 yield
                 return
-            lock_path = f"{self._persistence_path}.lock"
-            os.makedirs(os.path.dirname(lock_path) or ".", exist_ok=True)
-            with open(lock_path, "a+") as lock_file:
-                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            depth = getattr(_LEDGER_LOCK_DEPTH, "depth", 0)
+            if depth > 0:
+                _LEDGER_LOCK_DEPTH.depth = depth + 1
                 try:
                     yield
                 finally:
-                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+                    _LEDGER_LOCK_DEPTH.depth = depth
+                return
+
+            lock_path = f"{self._persistence_path}.lock"
+            os.makedirs(os.path.dirname(lock_path) or ".", exist_ok=True)
+            _LEDGER_LOCK_DEPTH.depth = 1
+            try:
+                with open(lock_path, "a+") as lock_file:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+                    try:
+                        yield
+                    finally:
+                        fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+            finally:
+                _LEDGER_LOCK_DEPTH.depth = 0
 
     def sync_from_disk(self) -> bool:
         """Reload persisted ledger state from disk so multi-worker readers stay current."""
