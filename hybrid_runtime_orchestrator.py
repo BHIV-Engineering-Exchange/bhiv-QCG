@@ -621,24 +621,39 @@ class HybridRuntimeOrchestrator:
 
         # Record in evidence ledger
         try:
-            record = ExecutionRecord(
-                execution_id=str(uuid.uuid4()),
-                trace_id=trace_id,
-                replay_reference=0,
-                execution_sequence=len(self._evidence_ledger._records) + 1,
-                producer_identity=classified.provider_id,
-                runtime_identity="HYBRID_RUNTIME_v1",
-                governance_identity="QCG_GOVERNANCE",
-                execution_status=classified.execution_path,
-                runtime_hash=classified.result_hash,
-                previous_execution_hash=self._evidence_ledger._current_head,
-                execution_hash=hashlib.sha256(
-                    f"{trace_id}:{classified.result_hash}".encode()
-                ).hexdigest(),
-                execution_root_hash=self._evidence_ledger.get_merkle_root(),
-                schema_version="2.0.0",
-            )
-            snapshot = self._evidence_ledger.append(record)
+            exec_hash = hashlib.sha256(
+                f"{trace_id}:{classified.result_hash}".encode()
+            ).hexdigest()
+            if hasattr(self._evidence_ledger, "append_synced"):
+                _, snapshot = self._evidence_ledger.append_synced(
+                    execution_id=str(uuid.uuid4()),
+                    trace_id=trace_id,
+                    replay_reference=0,
+                    producer_identity=classified.provider_id,
+                    runtime_identity="HYBRID_RUNTIME_v1",
+                    governance_identity="QCG_GOVERNANCE",
+                    execution_status=classified.execution_path,
+                    runtime_hash=classified.result_hash,
+                    execution_hash=exec_hash,
+                    schema_version="2.0.0",
+                )
+            else:
+                record = ExecutionRecord(
+                    execution_id=str(uuid.uuid4()),
+                    trace_id=trace_id,
+                    replay_reference=0,
+                    execution_sequence=len(self._evidence_ledger._records) + 1,
+                    producer_identity=classified.provider_id,
+                    runtime_identity="HYBRID_RUNTIME_v1",
+                    governance_identity="QCG_GOVERNANCE",
+                    execution_status=classified.execution_path,
+                    runtime_hash=classified.result_hash,
+                    previous_execution_hash=self._evidence_ledger._current_head,
+                    execution_hash=exec_hash,
+                    execution_root_hash=self._evidence_ledger.get_merkle_root(),
+                    schema_version="2.0.0",
+                )
+                snapshot = self._evidence_ledger.append(record)
 
             return {
                 "evidence_recorded": True,

@@ -305,39 +305,43 @@ async def verify_contract(payload: VerifyRequest, authorization: Optional[str] =
 
     return result
 
-@app.get("/evidence/certificate/{execution_id}", tags=["Provenance"])
-async def get_certificate(execution_id: str):
-    """Retrieves execution certificate with Merkle proof for MDU retrieval."""
-    # Find record across both harness ledger and orchestrator evidence ledger
-    record = None
-    target_ledger = None
-
-    # 1. Search in harness.ledger
-    for r in harness.ledger._records:
+def _find_record_in_ledger(ledger, execution_id: str):
+    """Find an ExecutionRecord matching execution_id, trace_id, or short qcg-exec prefix."""
+    for r in ledger._records:
         if execution_id in (
             r.execution_id,
             f"qcg-exec-{r.trace_id[:8]}",
             f"qcg-exec-{r.execution_id[:8]}",
             r.trace_id,
         ):
-            record = r
-            target_ledger = harness.ledger
+            return r
+    return None
+
+
+@app.get("/evidence/certificate/{execution_id}", tags=["Provenance"])
+async def get_certificate(execution_id: str):
+    """Retrieves execution certificate with Merkle proof for MDU retrieval."""
+    orch = _get_orchestrator()
+    orch_ledger = orch.get_evidence_ledger()
+
+    candidates = [harness.ledger, orch_ledger]
+    record = None
+    target_ledger = None
+
+    for ledger in candidates:
+        record = _find_record_in_ledger(ledger, execution_id)
+        if record:
+            target_ledger = ledger
             break
 
-    # 2. Search in HybridRuntimeOrchestrator evidence ledger
+    # Multi-worker sync fallback: reload persisted ledger from disk if another worker wrote it
     if not record:
-        orch = _get_orchestrator()
-        orch_ledger = orch.get_evidence_ledger()
-        for r in orch_ledger._records:
-            if execution_id in (
-                r.execution_id,
-                f"qcg-exec-{r.trace_id[:8]}",
-                f"qcg-exec-{r.execution_id[:8]}",
-                r.trace_id,
-            ):
-                record = r
-                target_ledger = orch_ledger
-                break
+        for ledger in candidates:
+            if hasattr(ledger, "sync_from_disk") and ledger.sync_from_disk():
+                record = _find_record_in_ledger(ledger, execution_id)
+                if record:
+                    target_ledger = ledger
+                    break
 
     if not record or not target_ledger:
         raise HTTPException(status_code=404, detail="Execution record not found in ledger")

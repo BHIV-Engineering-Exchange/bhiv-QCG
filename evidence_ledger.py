@@ -2,14 +2,23 @@ import hashlib
 import json
 import os
 import logging
+import threading
+import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any, Optional, Tuple
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 from execution_record import ExecutionRecord
 
 logger = logging.getLogger("qcg.evidence_ledger")
+_LEDGER_THREAD_LOCK = threading.RLock()
 
 
 @dataclass(frozen=True)
@@ -49,6 +58,65 @@ class EvidenceLedger:
         # Attempt to restore from persistence on init
         if self._persistence_path:
             self._load_from_disk()
+
+    @contextmanager
+    def _persistence_lock(self):
+        """Serialize disk sync/write operations across threads and Uvicorn workers."""
+        with _LEDGER_THREAD_LOCK:
+            if not self._persistence_path or fcntl is None:
+                yield
+                return
+            lock_path = f"{self._persistence_path}.lock"
+            os.makedirs(os.path.dirname(lock_path) or ".", exist_ok=True)
+            with open(lock_path, "a+") as lock_file:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+                try:
+                    yield
+                finally:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+
+    def sync_from_disk(self) -> bool:
+        """Reload persisted ledger state from disk so multi-worker readers stay current."""
+        if not self._persistence_path:
+            return False
+        with self._persistence_lock():
+            return self._load_from_disk()
+
+    def append_synced(
+        self,
+        *,
+        execution_id: str,
+        trace_id: str,
+        producer_identity: str,
+        runtime_identity: str,
+        governance_identity: str,
+        execution_status: str,
+        runtime_hash: str,
+        execution_hash: str,
+        schema_version: str = "2.0.0",
+        replay_reference: int = 0,
+    ) -> Tuple[ExecutionRecord, LedgerSnapshot]:
+        """Sync from disk, chain a new ExecutionRecord, and persist atomically under lock."""
+        with self._persistence_lock():
+            if self._persistence_path and os.path.exists(self._persistence_path):
+                self._load_from_disk()
+            record = ExecutionRecord(
+                execution_id=execution_id,
+                trace_id=trace_id,
+                replay_reference=replay_reference,
+                execution_sequence=len(self._records) + 1,
+                producer_identity=producer_identity,
+                runtime_identity=runtime_identity,
+                governance_identity=governance_identity,
+                execution_status=execution_status,
+                runtime_hash=runtime_hash,
+                previous_execution_hash=self._current_head,
+                execution_hash=execution_hash,
+                execution_root_hash=self.get_merkle_root(),
+                schema_version=schema_version,
+            )
+            snapshot = self.append(record)
+            return record, snapshot
 
     def append(self, record: ExecutionRecord) -> LedgerSnapshot:
         """
@@ -139,11 +207,12 @@ class EvidenceLedger:
                 "saved_at": datetime.now(timezone.utc).isoformat(),
                 "chain_length": len(self._records),
             }
-            # Write atomically via temp file
-            tmp_path = self._persistence_path + ".tmp"
-            with open(tmp_path, "w") as f:
-                json.dump(state, f, indent=2, default=str)
-            os.replace(tmp_path, self._persistence_path)
+            # Write atomically via process-unique temp file under lock
+            tmp_path = f"{self._persistence_path}.{os.getpid()}.{uuid.uuid4().hex[:6]}.tmp"
+            with self._persistence_lock():
+                with open(tmp_path, "w") as f:
+                    json.dump(state, f, indent=2, default=str)
+                os.replace(tmp_path, self._persistence_path)
             logger.debug("Evidence ledger persisted: %d records", len(self._records))
         except Exception as e:
             logger.error("Failed to persist evidence ledger: %s", e)

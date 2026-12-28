@@ -102,8 +102,13 @@ const PQCPanel = {
             });
             this.lastRun = res;
             this.renderResult(res);
+            const kemStatusText = res.kem?.key_confirmed
+                ? `ML-KEM-768 confirmed (true)`
+                : res.kem?.status === "SKIPPED_KEYSTORE_READ_ONLY"
+                    ? "ML-KEM-768 skipped (read-only keystore)"
+                    : `ML-KEM-768 confirmed (${res.kem?.key_confirmed})`;
             this.setStatus(
-                `PASS: ML-KEM-768 confirmed (${res.kem?.key_confirmed}), ${res.signature?.algorithm_id} verified (${res.signature?.verified}), VAJRA Envelope ${res.vajra_envelope?.envelope_id} created.`,
+                `PASS: ${kemStatusText}, ${res.signature?.algorithm_id} verified (${res.signature?.verified}), VAJRA Envelope ${res.vajra_envelope?.envelope_id} created.`,
                 "pass"
             );
             const tamperBtn = document.getElementById("pqc-tamper-btn");
@@ -124,9 +129,19 @@ const PQCPanel = {
             summaryEl.classList.remove("hidden");
             document.getElementById("pqc-res-domain").textContent = res.execution_domain || "SOFTWARE_CRYPTOGRAPHY";
             document.getElementById("pqc-res-qpu").textContent = res.quantum_backend_status || "SEPARATE_NOT_INVOKED";
-            document.getElementById("pqc-res-kem").textContent = res.kem?.key_confirmed
-                ? `CONFIRMED (${res.kem.profile_id})`
-                : "FAILED";
+            const kemEl = document.getElementById("pqc-res-kem");
+            if (kemEl) {
+                if (res.kem?.key_confirmed) {
+                    kemEl.textContent = `CONFIRMED (${res.kem.profile_id})`;
+                    kemEl.className = "text-emerald-300 font-bold truncate";
+                } else if (res.kem?.status === "SKIPPED_KEYSTORE_READ_ONLY") {
+                    kemEl.textContent = "SKIPPED (READ-ONLY KEYSTORE)";
+                    kemEl.className = "text-amber-300 font-bold truncate";
+                } else {
+                    kemEl.textContent = "FAILED";
+                    kemEl.className = "text-rose-300 font-bold truncate";
+                }
+            }
             document.getElementById("pqc-res-sig").textContent = `${res.signature?.algorithm_id} (${res.signature?.verified ? "VERIFIED" : "FAILED"})`;
             document.getElementById("pqc-res-vajra").textContent = res.vajra_anchor?.status || "ENVELOPE_READY";
         }
