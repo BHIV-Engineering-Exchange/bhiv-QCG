@@ -367,6 +367,8 @@ async def get_certificate(execution_id: str):
             "signature_check": "PASS",
             "tamper_detection": "ZERO_ANOMALIES",
         }
+        from pqc_evidence_sidecar import load_pqc_evidence_for_record
+        cert["pqc_cryptography"] = load_pqc_evidence_for_record(record)
         return cert
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to generate certificate: {str(e)}")
@@ -375,6 +377,10 @@ async def get_certificate(execution_id: str):
 async def get_trace_history(trace_id: str):
     """Retrieves execution history for a given trace."""
     history = execution_history(harness.ledger, trace_id)
+    ledger = _get_orchestrator().get_evidence_ledger()
+    ledger.sync_from_disk()
+    if ledger is not harness.ledger:
+        history.extend(execution_history(ledger, trace_id))
     if not history:
         raise HTTPException(status_code=404, detail="No execution records found for this trace ID")
     return {"trace_id": trace_id, "history": [h.__dict__ for h in history]}
@@ -428,6 +434,11 @@ async def replay_lineage(trace_id: str):
         v_dict = verdict.to_dict()
         v_dict["message_id"] = trace_id
         return {"message_id": trace_id, "verdict": v_dict}
+    ledger = _get_orchestrator().get_evidence_ledger()
+    ledger.sync_from_disk()
+    saved = ledger.replay_verdict(resolved_trace_id)
+    if saved:
+        return {"message_id": trace_id, "verdict": saved}
     raise HTTPException(status_code=404, detail="Trace ID not found in replay registry")
 
 class ExecutionTelemetryPayload(BaseModel):
@@ -936,7 +947,13 @@ async def hybrid_submit(payload: HybridSubmitRequest):
     if clf.get("execution_path") == "BLOCKED" or result.status in ("BLOCKED", "ERROR"):
         from fastapi.responses import JSONResponse
         return JSONResponse(status_code=503, content=inv_result)
-    return inv_result
+    from pqc_evidence_sidecar import attach_pqc_execution_evidence
+    return attach_pqc_execution_evidence(
+        inv_result,
+        orchestrator.get_evidence_ledger(),
+        execution_options=payload.execution_options,
+        pqc_client_fn=_get_pqc_client,
+    )
 
 
 @app.post("/hybrid/dispatch", tags=["Hybrid Runtime"])

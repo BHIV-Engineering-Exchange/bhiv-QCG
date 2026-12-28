@@ -224,7 +224,7 @@ class HybridRuntimeOrchestrator:
             result.stages["trust_replay"] = trust_result
 
             # Stage 6: Evidence & Observability
-            evidence = self._record_evidence(trace_id, classified, routing_decision)
+            evidence = self._record_evidence(trace_id, classified, routing_decision, trust_result.get("verdict"))
             result.stages["evidence"] = evidence
 
             # Stage 7: Quantum Network Coordination
@@ -568,22 +568,22 @@ class HybridRuntimeOrchestrator:
         """Stage 5: Apply QCG trust/replay boundary."""
         # Check replay
         try:
-            from canonical_replay_authority import CanonicalReplayAuthority, get_authority
+            from canonical_replay_authority import CanonicalReplayAuthority
             from replay_registry import ReplayRegistry
+            from filelock import FileLock
             from pathlib import Path
-            import tempfile
 
-            reg = ReplayRegistry(
-                path=Path(config.REPLAY_REGISTRY_PATH),
-                ttl_seconds=config.REPLAY_TTL_SECONDS,
-            )
-            authority = CanonicalReplayAuthority(reg)
-            verdict = authority.submit(
-                message_id=trace_id,
-                trace_reference=trace_id,
-            )
+            registry_path = Path(config.REPLAY_REGISTRY_PATH)
+            # Reload under the writer lock so concurrent workers allocate distinct sequences.
+            with FileLock(str(registry_path) + ".lock", timeout=30):
+                registry = ReplayRegistry(path=registry_path, ttl_seconds=config.REPLAY_TTL_SECONDS)
+                verdict = CanonicalReplayAuthority(registry).submit(
+                    message_id=trace_id,
+                    trace_reference=trace_id,
+                )
 
             return {
+                "verdict": verdict.to_dict(),
                 "replay_check": {
                     "is_valid": verdict.is_valid,
                     "status": verdict.status,
@@ -605,6 +605,7 @@ class HybridRuntimeOrchestrator:
         trace_id: str,
         classified: ClassifiedResult,
         routing: RoutingDecision,
+        replay_verdict: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """Stage 6: Record evidence and observability traces."""
         # Record in trace store
@@ -626,6 +627,7 @@ class HybridRuntimeOrchestrator:
             ).hexdigest()
             if hasattr(self._evidence_ledger, "append_synced"):
                 _, snapshot = self._evidence_ledger.append_synced(
+                    replay_verdict=replay_verdict,
                     execution_id=str(uuid.uuid4()),
                     trace_id=trace_id,
                     replay_reference=0,

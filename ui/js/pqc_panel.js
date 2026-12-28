@@ -155,7 +155,17 @@ const PQCPanel = {
                 }
             }
             document.getElementById("pqc-res-sig").textContent = `${res.signature?.algorithm_id} (${res.signature?.verified ? "VERIFIED" : "FAILED"})`;
-            document.getElementById("pqc-res-vajra").textContent = res.vajra_anchor?.status || "ENVELOPE_READY";
+            const vajraEl = document.getElementById("pqc-res-vajra");
+            if (vajraEl) {
+                const vStatus = String(res.vajra_anchor?.status || "").toUpperCase();
+                if (res.vajra_anchor?.anchored) {
+                    vajraEl.textContent = "BLOCKCHAIN_ANCHORED";
+                } else if (vStatus === "RECORDED") {
+                    vajraEl.textContent = "TRUTHSTORE_PERSISTED (NOT ANCHORED)";
+                } else {
+                    vajraEl.textContent = res.vajra_anchor?.status || "ENVELOPE_READY";
+                }
+            }
         }
         if (outEl) {
             outEl.classList.remove("hidden");

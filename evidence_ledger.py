@@ -15,10 +15,13 @@ try:
 except ImportError:
     fcntl = None
 
+from filelock import FileLock
+
 from execution_record import ExecutionRecord
 
 logger = logging.getLogger("qcg.evidence_ledger")
 _LEDGER_THREAD_LOCK = threading.RLock()
+_LEDGER_LOCK_DEPTH = threading.local()
 _LEDGER_LOCK_DEPTH = threading.local()
 
 
@@ -55,6 +58,8 @@ class EvidenceLedger:
         # The chain head hash
         self._current_head: str = hashlib.sha256(b"GENESIS").hexdigest()
         self._persistence_path = persistence_path
+        self._file_lock = FileLock(f"{persistence_path}.lock", timeout=30) if persistence_path else None
+        self._verdicts: Dict[str, Dict[str, Any]] = {}
 
         # Attempt to restore from persistence on init
         if self._persistence_path:
@@ -64,30 +69,38 @@ class EvidenceLedger:
     def _persistence_lock(self):
         """Serialize disk sync/write operations across threads and Uvicorn workers."""
         with _LEDGER_THREAD_LOCK:
-            if not self._persistence_path or fcntl is None:
+            if not self._persistence_path:
                 yield
                 return
-            depth = getattr(_LEDGER_LOCK_DEPTH, "depth", 0)
-            if depth > 0:
-                _LEDGER_LOCK_DEPTH.depth = depth + 1
-                try:
-                    yield
-                finally:
-                    _LEDGER_LOCK_DEPTH.depth = depth
-                return
-
-            lock_path = f"{self._persistence_path}.lock"
-            os.makedirs(os.path.dirname(lock_path) or ".", exist_ok=True)
-            _LEDGER_LOCK_DEPTH.depth = 1
-            try:
-                with open(lock_path, "a+") as lock_file:
-                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            if fcntl is not None:
+                depth = getattr(_LEDGER_LOCK_DEPTH, "depth", 0)
+                if depth > 0:
+                    _LEDGER_LOCK_DEPTH.depth = depth + 1
                     try:
                         yield
                     finally:
-                        fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
-            finally:
-                _LEDGER_LOCK_DEPTH.depth = 0
+                        _LEDGER_LOCK_DEPTH.depth = depth
+                    return
+
+                lock_path = f"{self._persistence_path}.lock"
+                os.makedirs(os.path.dirname(lock_path) or ".", exist_ok=True)
+                _LEDGER_LOCK_DEPTH.depth = 1
+                try:
+                    with open(lock_path, "a+") as lock_file:
+                        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+                        try:
+                            yield
+                        finally:
+                            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+                finally:
+                    _LEDGER_LOCK_DEPTH.depth = 0
+                return
+            if self._file_lock is None:
+                yield
+                return
+            # Windows fallback: FileLock is reentrant for append_synced -> append -> save.
+            with self._file_lock:
+                yield
 
     def sync_from_disk(self) -> bool:
         """Reload persisted ledger state from disk so multi-worker readers stay current."""
@@ -109,11 +122,13 @@ class EvidenceLedger:
         execution_hash: str,
         schema_version: str = "2.0.0",
         replay_reference: int = 0,
+        replay_verdict: Optional[Dict[str, Any]] = None,
     ) -> Tuple[ExecutionRecord, LedgerSnapshot]:
         """Sync from disk, chain a new ExecutionRecord, and persist atomically under lock."""
         with self._persistence_lock():
             if self._persistence_path and os.path.exists(self._persistence_path):
-                self._load_from_disk()
+                if not self._load_from_disk():
+                    raise OSError("Cannot append to unreadable evidence ledger")
             record = ExecutionRecord(
                 execution_id=execution_id,
                 trace_id=trace_id,
@@ -129,8 +144,17 @@ class EvidenceLedger:
                 execution_root_hash=self.get_merkle_root(),
                 schema_version=schema_version,
             )
-            snapshot = self.append(record)
+            if replay_verdict is not None:
+                self._verdicts[trace_id] = replay_verdict
+            try:
+                snapshot = self.append(record)
+            except Exception:
+                self._verdicts.pop(trace_id, None)
+                raise
             return record, snapshot
+
+    def replay_verdict(self, trace_id: str) -> Optional[Dict[str, Any]]:
+        return self._verdicts.get(trace_id)
 
     def append(self, record: ExecutionRecord) -> LedgerSnapshot:
         """
@@ -154,7 +178,13 @@ class EvidenceLedger:
 
         # Auto-persist on every append
         if self._persistence_path:
-            self._save_to_disk()
+            try:
+                self._save_to_disk()
+            except Exception:
+                self._records.pop()
+                self._evidence_hashes.pop()
+                self._current_head = self._evidence_hashes[-1] if self._evidence_hashes else hashlib.sha256(b"GENESIS").hexdigest()
+                raise
 
         return self.get_snapshot()
 
@@ -215,6 +245,7 @@ class EvidenceLedger:
         try:
             os.makedirs(os.path.dirname(self._persistence_path) or ".", exist_ok=True)
             state = {
+                "replay_verdicts": self._verdicts,
                 "records": [asdict(r) for r in self._records],
                 "evidence_hashes": self._evidence_hashes,
                 "current_head": self._current_head,
@@ -230,6 +261,7 @@ class EvidenceLedger:
             logger.debug("Evidence ledger persisted: %d records", len(self._records))
         except Exception as e:
             logger.error("Failed to persist evidence ledger: %s", e)
+            raise
 
     def _load_from_disk(self) -> bool:
         """Restore ledger state from disk. Returns True if restored."""
@@ -239,6 +271,7 @@ class EvidenceLedger:
             with open(self._persistence_path, "r") as f:
                 state = json.load(f)
 
+            self._verdicts = state.get("replay_verdicts", {})
             self._records = [
                 ExecutionRecord(**r) for r in state.get("records", [])
             ]

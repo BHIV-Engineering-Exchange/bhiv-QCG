@@ -273,9 +273,12 @@ class TestBiqosVerifyAndExecution:
         import asyncio
         import httpx
 
-        biqos_root = os.path.abspath(
-            os.path.join(os.path.dirname(__file__), "..", "..", "BHIV-BIQOS")
-        )
+        tests_dir = os.path.dirname(__file__)
+        candidates = [
+            os.path.abspath(os.path.join(tests_dir, "..", "..", "BHIV-BIQOS")),
+            os.path.abspath(os.path.join(tests_dir, "..", "..", "..", "temp_QCG-BIQOS", "BHIV-BIQOS")),
+        ]
+        biqos_root = next((c for c in candidates if os.path.isdir(os.path.join(c, "clo"))), candidates[0])
         if biqos_root not in sys.path:
             sys.path.insert(0, biqos_root)
         from clo.adapters.qcg_adapter import QcgExecutionAdapter
