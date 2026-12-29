@@ -92,6 +92,7 @@ jobs:
           VAJRA_TANTRA_SECRET=${{ secrets.VAJRA_TANTRA_SECRET }}
           INSIGHT_EXECUTION_TOKEN=${{ secrets.INSIGHT_EXECUTION_TOKEN }}
           QCG_ICR_PQC_KEY_ID=${{ secrets.QCG_ICR_PQC_KEY_ID }}
+          QCG_ICR_PQC_KEM_KEY_ID=${{ secrets.QCG_ICR_PQC_KEM_KEY_ID }}
           EOF
 
       - name: Tar deployment files
