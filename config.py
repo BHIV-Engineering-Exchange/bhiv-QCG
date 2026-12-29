@@ -148,6 +148,7 @@ ICR_PQC_ENABLED: bool               = _str("QCG_ICR_PQC_ENABLED", "true").lower(
 ICR_PQC_KEY_ID: str                 = _str("QCG_ICR_PQC_KEY_ID", "")
 ICR_PQC_SIGNING_KEY_ID: str         = ICR_PQC_KEY_ID
 ICR_PQC_KEM_KEY_ID: str             = _str("QCG_ICR_PQC_KEM_KEY_ID", "")
+ICR_PQC_HYBRID_KEY_ID: str          = _str("QCG_ICR_PQC_HYBRID_KEY_ID", "")
 PQC_EVIDENCE_POLICY: str            = _str("QCG_PQC_EVIDENCE_POLICY", "on_request").lower()  # off | on_request | optional | required
 
 # -- Cyber-Kavach Security & Posture Integration (Q-SUTRA) -------------------

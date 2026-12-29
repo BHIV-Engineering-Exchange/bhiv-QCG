@@ -1419,6 +1419,17 @@ def _anchor_pqc_envelope_to_vajra(envelope: Dict[str, Any]) -> Dict[str, Any]:
         return {"status": "SKIPPED", "reason": "VAJRA client disabled", "live": False}
     req_body = ICRPQCClient.build_vajra_provenance_request(envelope)
     prov = harness.vajra_client.record_provenance(req_body)
+    profile_id = str(envelope.get("profile_id") or "")
+    is_hybrid = profile_id == "HYBRID-ECDSA-P256-ML-DSA-65" or str(envelope.get("signature_type") or "").startswith("EXPERIMENTAL_HYBRID")
+    if is_hybrid and prov.status != "RECORDED" and (prov.http_status == 400 or "UNSUPPORTED_PROFILE" in str(prov.error or "")):
+        return {
+            "status": "VAJRA_HYBRID_VERIFICATION_UNSUPPORTED",
+            "authenticated": prov.authenticated,
+            "http_status": prov.http_status,
+            "error": prov.error,
+            "hybrid_verified_by_icr": True,
+            "live": False,
+        }
     return {
         "status": prov.status,
         "authenticated": prov.authenticated,

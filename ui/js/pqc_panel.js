@@ -5,7 +5,12 @@
  */
 
 const PQCPanel = {
+    state: "IDLE", // IDLE | RUNNING | COMPLETED | PARTIAL | REJECTED | FAILED | UNAVAILABLE
+    currentRun: null,
+    lastSuccessfulRun: null,
     lastRun: null,
+    activeRequestSeq: 0,
+    inFlight: false,
 
     init() {
         const runBtn = document.getElementById("pqc-run-btn");
@@ -74,13 +79,34 @@ const PQCPanel = {
         el.textContent = text;
     },
 
+    clearCurrentResult() {
+        this.currentRun = null;
+        this.lastRun = null;
+        const summaryEl = document.getElementById("pqc-summary-cards");
+        const outEl = document.getElementById("pqc-output-json");
+        const tamperBtn = document.getElementById("pqc-tamper-btn");
+        const exportBtn = document.getElementById("pqc-export-btn");
+        if (summaryEl) summaryEl.classList.add("hidden");
+        if (outEl) {
+            outEl.classList.add("hidden");
+            outEl.textContent = "";
+        }
+        ["pqc-res-domain", "pqc-res-qpu", "pqc-res-kem", "pqc-res-sig", "pqc-res-vajra"].forEach((id) => {
+            const el = document.getElementById(id);
+            if (el) el.textContent = "PENDING...";
+        });
+        if (tamperBtn) tamperBtn.disabled = true;
+        if (exportBtn) exportBtn.classList.add("hidden");
+    },
+
     async executeVerticalSlice() {
+        if (this.inFlight) return;
         const profileSelect = document.getElementById("pqc-profile-select");
         const payloadInput = document.getElementById("pqc-payload-input");
         const runBtn = document.getElementById("pqc-run-btn");
 
-        const profileId = profileSelect ? profileSelect.value : "PQC-ML-DSA-65";
-        const minClass = profileId.startsWith("HYBRID") ? "HYBRID" : "POST_QUANTUM";
+        const submittedProfile = profileSelect ? profileSelect.value : "PQC-ML-DSA-65";
+        const minClass = submittedProfile.startsWith("HYBRID") ? "HYBRID" : "POST_QUANTUM";
 
         let parsedPayload = { operation: "q-sutra-pqc-vertical-slice", timestamp: new Date().toISOString() };
         if (payloadInput && payloadInput.value.trim()) {
@@ -91,15 +117,21 @@ const PQCPanel = {
             }
         }
 
+        const reqSeq = ++this.activeRequestSeq;
+        this.inFlight = true;
+        this.state = "RUNNING";
+        this.clearCurrentResult();
         if (runBtn) runBtn.disabled = true;
-        this.setStatus(`Running ML-KEM-768 + ${profileId} + VAJRA Envelope on ICR (${minClass})...`, "info");
+        this.setStatus(`Running ML-KEM-768 + ${submittedProfile} + VAJRA Envelope on ICR (${minClass})...`, "info");
 
         try {
             const res = await QCG_API.runPQCWorkflow({
                 payload: parsedPayload,
-                sign_profile_id: profileId,
+                sign_profile_id: submittedProfile,
                 minimum_classification: minClass
             });
+            if (reqSeq !== this.activeRequestSeq) return;
+            this.currentRun = res;
             this.lastRun = res;
             this.renderResult(res);
             const kemStatusText = res.kem?.key_confirmed
@@ -109,13 +141,16 @@ const PQCPanel = {
                     : `ML-KEM-768 ${res.kem?.status || "failed"} (${res.kem?.key_confirmed})`;
             const fullPass = res.status === "COMPLETED" && Boolean(res.kem?.key_confirmed) && Boolean(res.signature?.verified);
             if (fullPass) {
+                this.state = "COMPLETED";
+                this.lastSuccessfulRun = res;
                 this.setStatus(
-                    `PASS: ${kemStatusText}, ${res.signature?.algorithm_id} verified (${res.signature?.verified}), VAJRA Envelope ${res.vajra_envelope?.envelope_id} created.`,
+                    `PASS [${submittedProfile}]: ${kemStatusText}, ${res.signature?.algorithm_id} verified (${res.signature?.verified}), VAJRA Envelope ${res.vajra_envelope?.envelope_id} created.`,
                     "pass"
                 );
             } else {
+                this.state = res.status === "PARTIAL" ? "PARTIAL" : "FAILED";
                 this.setStatus(
-                    `${res.status || "PARTIAL"}: ${kemStatusText}, ${res.signature?.algorithm_id} verified (${res.signature?.verified}), VAJRA Envelope ${res.vajra_envelope?.envelope_id || "NONE"} created.`,
+                    `${this.state} [${submittedProfile}]: ${kemStatusText}, ${res.signature?.algorithm_id} verified (${res.signature?.verified}), VAJRA Envelope ${res.vajra_envelope?.envelope_id || "NONE"} created.`,
                     res.signature?.verified ? "warn" : "fail"
                 );
             }
@@ -124,9 +159,20 @@ const PQCPanel = {
             if (tamperBtn) tamperBtn.disabled = false;
             if (exportBtn) exportBtn.classList.remove("hidden");
         } catch (err) {
-            this.setStatus(`REJECTED (${err.status || "ERROR"}): ${err.message}`, "fail");
+            if (reqSeq !== this.activeRequestSeq) return;
+            this.clearCurrentResult();
+            const status = err && err.status;
+            this.state = status === 503 || status === 502 || status === 504 ? "UNAVAILABLE"
+                : status === 400 || status === 403 ? "REJECTED" : "FAILED";
+            const histNote = this.lastSuccessfulRun
+                ? ` | Last Successful Execution (historical): ${this.lastSuccessfulRun.trace_id || "N/A"} (${this.lastSuccessfulRun.signature?.profile_id || "N/A"})`
+                : "";
+            this.setStatus(`${this.state} (${status || "ERROR"}) [${submittedProfile}]: ${err.message}${histNote}`, "fail");
         } finally {
-            if (runBtn) runBtn.disabled = false;
+            if (reqSeq === this.activeRequestSeq) {
+                this.inFlight = false;
+                if (runBtn) runBtn.disabled = false;
+            }
         }
     },
 
@@ -160,6 +206,8 @@ const PQCPanel = {
                 const vStatus = String(res.vajra_anchor?.status || "").toUpperCase();
                 if (res.vajra_anchor?.anchored) {
                     vajraEl.textContent = "BLOCKCHAIN_ANCHORED";
+                } else if (vStatus === "VAJRA_HYBRID_VERIFICATION_UNSUPPORTED") {
+                    vajraEl.textContent = "VAJRA_HYBRID_VERIFICATION_UNSUPPORTED (ICR VERIFIED)";
                 } else if (vStatus === "RECORDED") {
                     vajraEl.textContent = "TRUTHSTORE_PERSISTED (NOT ANCHORED)";
                 } else {
@@ -212,20 +260,23 @@ const PQCPanel = {
                 profile_id: "CLASSICAL-ECDSA-P256",
                 minimum_classification: "POST_QUANTUM"
             });
-            this.setStatus("DOWNGRADE TEST FAILED: Classical profile was unexpectedly allowed!", "fail");
+            this.setStatus("SECURITY TEST FAILED: Classical profile was unexpectedly allowed!", "fail");
         } catch (err) {
             const code = err.detail?.error_code || err.status;
-            this.setStatus(`DOWNGRADE REJECTION PASSED (HTTP ${err.status}): ${code} — ${err.message}`, "pass");
+            this.setStatus(`SECURITY TEST PASS: Classical downgrade blocked as expected (HTTP ${err.status}: ${code}) — ${err.message}`, "pass");
         }
     },
 
     exportJSON() {
-        if (!this.lastRun) return;
-        const blob = new Blob([JSON.stringify(this.lastRun, null, 2)], { type: "application/json" });
+        if (!this.currentRun) {
+            this.setStatus("No verified current execution to export (rejected/failed runs cannot export prior evidence).", "warn");
+            return;
+        }
+        const blob = new Blob([JSON.stringify(this.currentRun, null, 2)], { type: "application/json" });
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");
         a.href = url;
-        a.download = `qsutra_pqc_evidence_${this.lastRun.trace_id || Date.now()}.json`;
+        a.download = `qsutra_pqc_evidence_${this.currentRun.trace_id || Date.now()}.json`;
         a.click();
         URL.revokeObjectURL(url);
     }

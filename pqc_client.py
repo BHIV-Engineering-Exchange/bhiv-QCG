@@ -513,6 +513,18 @@ class ICRPQCClient:
     # Integrated Q-SUTRA Vertical Slice Orchestration (KEM + DSA + VAJRA)
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _resolve_signing_key_id(sign_profile_id: str, explicit_key_id: Optional[str] = None) -> Optional[str]:
+        """Resolve configured signing key strictly by profile; never cross-route profiles."""
+        if explicit_key_id:
+            return explicit_key_id
+        if sign_profile_id == "PQC-ML-DSA-65":
+            return getattr(config, "ICR_PQC_SIGNING_KEY_ID", "") or None
+        if sign_profile_id == "HYBRID-ECDSA-P256-ML-DSA-65":
+            return getattr(config, "ICR_PQC_HYBRID_KEY_ID", "") or None
+        # Classical/deprecated or unknown profiles must never reuse PQC/Hybrid keys
+        return None
+
     def run_vertical_slice(
         self,
         payload: Any,
@@ -530,7 +542,7 @@ class ICRPQCClient:
         """
         resolved_trace = trace_id or f"qsutra-{hashlib.sha256(str(time.time()).encode()).hexdigest()[:12]}"
 
-        resolved_sign_key_id = sign_key_id or (getattr(config, "ICR_PQC_SIGNING_KEY_ID", "") or None)
+        resolved_sign_key_id = self._resolve_signing_key_id(sign_profile_id, sign_key_id)
         resolved_kem_key_id = kem_key_id or (getattr(config, "ICR_PQC_KEM_KEY_ID", "") or None)
 
         # 1. ML-KEM-768 Key Establishment & Explicit Key Confirmation
@@ -600,10 +612,25 @@ class ICRPQCClient:
         if resolved_sign_key_id:
             sign_key = {"key_id": resolved_sign_key_id}
         else:
-            sign_key = self.generate_key(
-                profile_id=sign_profile_id,
-                minimum_classification=minimum_classification,
-            )
+            try:
+                sign_key = self.generate_key(
+                    profile_id=sign_profile_id,
+                    minimum_classification=minimum_classification,
+                )
+            except ICRPQCError as exc:
+                err_code = exc.detail.get("error_code") if isinstance(exc.detail, dict) else None
+                if sign_profile_id == "HYBRID-ECDSA-P256-ML-DSA-65" and exc.status_code == 403 and err_code == "KEYSTORE_READ_ONLY":
+                    raise ICRPQCError(
+                        403,
+                        {
+                            "error_code": "HYBRID_KEY_NOT_CONFIGURED",
+                            "message": (
+                                "QCG_ICR_PQC_HYBRID_KEY_ID is not configured and ICR keystore is read-only. "
+                                "Provision a dedicated HYBRID-ECDSA-P256-ML-DSA-65 key on ICR and configure QCG_ICR_PQC_HYBRID_KEY_ID."
+                            ),
+                        },
+                    ) from exc
+                raise
         sig_res = self.sign(
             key_id=sign_key["key_id"],
             payload=payload,
