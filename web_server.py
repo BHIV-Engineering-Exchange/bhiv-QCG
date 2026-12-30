@@ -1428,15 +1428,26 @@ def _anchor_pqc_envelope_to_vajra(envelope: Dict[str, Any]) -> Dict[str, Any]:
             "http_status": prov.http_status,
             "error": prov.error,
             "hybrid_verified_by_icr": True,
+            "anchored": False,
             "live": False,
         }
-    return {
+    raw = prov.raw_response if isinstance(prov.raw_response, dict) else {}
+    anchor_status = raw.get("anchor_status")
+    inclusion_verified = bool(raw.get("inclusion_verified", False))
+    anchored = inclusion_verified and anchor_status == "BLOCKCHAIN_INCLUDED"
+    out: Dict[str, Any] = {
         "status": prov.status,
         "authenticated": prov.authenticated,
         "http_status": prov.http_status,
         "error": prov.error,
+        "anchored": anchored,
+        "inclusion_verified": inclusion_verified,
         "live": prov.status == "RECORDED",
     }
+    for field in ("anchor_status", "tx_id", "block_hash", "block_height", "merkle_root", "commitment_hash", "finality_status", "stored_in"):
+        if field in raw:
+            out[field] = raw[field]
+    return out
 
 
 @app.post("/pqc/evidence/envelope", tags=["PQC Service"])

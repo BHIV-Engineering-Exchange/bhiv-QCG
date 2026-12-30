@@ -205,11 +205,17 @@ const PQCPanel = {
             if (vajraEl) {
                 const vStatus = String(res.vajra_anchor?.status || "").toUpperCase();
                 if (res.vajra_anchor?.anchored) {
-                    vajraEl.textContent = "BLOCKCHAIN_ANCHORED";
+                    const bh = res.vajra_anchor?.block_height ?? "?";
+                    vajraEl.textContent = `BLOCKCHAIN_INCLUDED (blk #${bh})`;
                 } else if (vStatus === "VAJRA_HYBRID_VERIFICATION_UNSUPPORTED") {
                     vajraEl.textContent = "VAJRA_HYBRID_VERIFICATION_UNSUPPORTED (ICR VERIFIED)";
                 } else if (vStatus === "RECORDED") {
-                    vajraEl.textContent = "TRUTHSTORE_PERSISTED (NOT ANCHORED)";
+                    const anchorStatus = String(res.vajra_anchor?.anchor_status || "").toUpperCase();
+                    if (anchorStatus === "ANCHOR_FAILED" || anchorStatus === "TRUTHSTORE_PERSISTED_CHAIN_UNAVAILABLE") {
+                        vajraEl.textContent = `TRUTHSTORE_PERSISTED (${anchorStatus})`;
+                    } else {
+                        vajraEl.textContent = "TRUTHSTORE_PERSISTED (NOT ANCHORED)";
+                    }
                 } else {
                     vajraEl.textContent = res.vajra_anchor?.status || "ENVELOPE_READY";
                 }
